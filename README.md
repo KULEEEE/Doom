@@ -8,6 +8,12 @@
 
 ![프로젝트 결정과 그 이유를 묻는 영어 예시 대화](docs/images/doom-chat.png)
 
+DB 관리와 Bot 생성 화면을 설명하는 예시 이미지입니다.
+
+![DB 관리 화면 예시](docs/images/database-illustration.png)
+
+![Bot 생성 화면 예시](docs/images/bot-illustration.png)
+
 ## Doom의 하네스 2.0
 
 Doom에서 ‘하네스 2.0’은 상위 에이전트인 Doom이 하위 에이전트의 작업 세션과 그 세션에서 나온 기록을 함께 관리하는 구조를 뜻합니다. Doom은 요청에 맞는 봇을 골라 주제별 작업 창에 일을 맡깁니다. 같은 봇의 같은 주제라면 저장된 Codex 스레드에서 작업을 이어가고, Doom은 진행 상황과 결과를 원래 대화로 가져옵니다. 담당 봇이 없으면 Doom이 직접 처리합니다.

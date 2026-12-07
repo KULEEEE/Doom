@@ -8,6 +8,12 @@
 
 ![Example Doom chat about recording a project decision and its rationale](docs/images/doom-chat.png)
 
+Illustrative examples of database management and bot creation.
+
+![Database management illustration](docs/images/database-illustration.png)
+
+![Bot creation illustration](docs/images/bot-illustration.png)
+
 ## What Doom means by Harness 2.0
 
 Doom uses “Harness 2.0” to describe how a parent agent manages both its workers’ sessions and the records those sessions produce. Doom picks a bot for each request and delegates the work in a topic-specific window. When you return to the same topic with the same bot, it resumes the saved Codex thread. Doom brings progress and results back to the conversation where you asked. If no bot matches, Doom handles the request itself.

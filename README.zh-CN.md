@@ -8,6 +8,12 @@
 
 ![Doom 英文对话示例：记录项目决策及其原因](docs/images/doom-chat.png)
 
+数据库管理和创建机器人的示意图。
+
+![数据库管理示意图](docs/images/database-illustration.png)
+
+![创建机器人示意图](docs/images/bot-illustration.png)
+
 ## Doom 所说的 Harness 2.0
 
 在 Doom 中，“Harness 2.0”指的是由上层智能体 Doom 同时管理子智能体的工作会话和会话产生的记录。Doom 会根据请求选择合适的机器人，把任务交给对应主题的工作窗口。下次回到同一机器人的同一主题时，它会沿用已保存的 Codex 线程。Doom 会把进度和结果带回最初发出请求的对话。如果没有合适的机器人，Doom 会自行处理。
