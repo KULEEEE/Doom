@@ -6,6 +6,8 @@
 
 “Did we ever finish that graph work we paused?” Doom can find the conversation where work stopped, follow its link to the session where work resumed, and tell you what was implemented and verified. An administrator can open both records in the graph and read the original questions and answers.
 
+![Example Doom chat about recording a project decision and its rationale](docs/images/doom-chat.png)
+
 ## What Doom means by Harness 2.0
 
 Doom uses “Harness 2.0” to describe how a parent agent manages both its workers’ sessions and the records those sessions produce. Doom picks a bot for each request and delegates the work in a topic-specific window. When you return to the same topic with the same bot, it resumes the saved Codex thread. Doom brings progress and results back to the conversation where you asked. If no bot matches, Doom handles the request itself.
