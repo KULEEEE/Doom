@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#10111a">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/media.js" defer></script>
+  <script src="/app.js" defer></script>
+  <script src="/notifications.js" defer></script>
+  <script src="/database.js" defer></script>
+  <link id="doom-icon" rel="icon" href="/doom-face.svg" type="image/svg+xml">
+  <title>Doom</title>
+</head>
+<body>
+  <header class="top">
+    <button id="header-menu-toggle" type="button" aria-expanded="false" aria-controls="header-menu"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg>메뉴</button>
+    <div id="header-menu" class="header-menu">
+      <button id="header-menu-close" type="button">닫기</button>
+      <nav id="main-tabs" class="main-tabs" hidden aria-label="Doom">
+        <button id="tab-doom" type="button"><img class="tab-face" data-doom-photo src="/doom-face.svg" alt="">Doom</button>
+        <button id="tab-bots" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 5-3 5 3v6l-5 3-5-3zm10 0 4-2 4 2v6l-4 2-4-2M6 10h4m6 0h2"/></svg>Bots</button>
+        <button id="tab-tower" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20h10M9 18l2-7h2l2 7M4 5l3 4m13-4-3 4M7 4l5 4 5-4"/><circle cx="12" cy="9" r="2"/></svg>관제탑</button>
+      </nav>
+      <select id="language" aria-label="언어 / Language"><option value="ko">한국어</option><option value="en">English</option></select>
+      <button id="accounts-button" hidden>계정 관리</button>
+      <button id="database" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v11c0 4 16 4 16 0V6M4 12c1 4 15 4 16 0"/></svg>DB</button>
+      <button id="usage" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M4 14l4-5 4 3 7-8m-5 0h5v5"/></svg>사용량</button>
+      <button id="lock" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>로그아웃</button>
+    </div>
+    <div id="header-menu-backdrop" aria-hidden="true"></div>
+    <button id="notification-toggle" type="button" aria-expanded="false" aria-controls="notification-panel" hidden>
+      <svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-9 12a3 3 0 0 0 6 0"/></svg>
+      <span id="notification-label">알림</span>
+      <span id="notification-count" hidden></span>
+    </button>
+    <a class="brand" href="/" aria-label="Doom 홈"><img class="brand-face" data-doom-photo src="/doom-face.svg" alt=""><span>Doom</span></a>
+  </header>
+  <section id="notification-panel" aria-labelledby="notification-heading" hidden>
+    <div class="notification-heading"><h2 id="notification-heading"></h2><div class="actions"><button id="notification-clear-read" type="button"></button><button id="notification-close" type="button"></button></div></div>
+    <p id="notification-status" role="status" hidden></p>
+    <div id="notification-list"></div>
+  </section>
+  <main>
+    <section id="login" class="login">
+      <h1>Doom에 연결</h1>
+      <p>Mac에서 계정을 설정한 뒤 로그인하세요.</p>
+      <form id="login-form">
+        <label for="username">아이디</label>
+        <input id="username" required autocomplete="username" autocapitalize="none" spellcheck="false">
+        <label for="password">비밀번호</label>
+        <input id="password" type="password" required autocomplete="current-password">
+        <label class="remember-login"><input id="remember" type="checkbox"> 로그인 상태 유지 (30일)</label>
+        <button class="primary">로그인</button>
+      </form>
+    </section>
+    <p id="notice" role="status" hidden></p>
+    <section id="members-view" class="login" hidden>
+      <label>배정된 봇<select id="member-bot"></select></label>
+      <p id="member-empty">배정된 봇이 없습니다.</p>
+      <div id="member-room" hidden>
+        <div id="member-history" aria-live="polite"></div>
+        <form id="member-action">
+          <label>작업<select name="action"><option value="chat">대화</option><option value="memory">기억 저장</option><option value="schedule">예약</option><option value="file">텍스트 파일 저장</option></select></label>
+          <input name="name" placeholder="파일명 / Filename" hidden>
+          <input name="due" type="datetime-local" hidden>
+          <label>내용<textarea name="text" maxlength="12000" required></textarea></label>
+          <div id="member-notification" class="notification-draft" hidden></div>
+          <button>보내기</button>
+        </form>
+        <p id="member-memory"></p><ul id="member-schedules"></ul><div id="member-files"></div>
+      </div>
+    </section>
+    <dialog id="accounts-dialog">
+      <form id="member-create"><h2>계정 관리</h2>
+        <label>아이디<input name="username" required autocomplete="off" autocapitalize="none"></label>
+        <label>비밀번호<input type="password" name="password" minlength="12" required autocomplete="new-password"></label>
+        <button>일반 계정 생성</button>
+      </form>
+      <div id="account-grants"></div><p id="account-error" role="status"></p>
+      <button id="accounts-close">닫기</button>
+    </dialog>
+    <section id="app" hidden>
+      <section id="view-doom" class="doom-board">
+        <div class="doom-profile">
+          <img class="doom-profile-face" data-doom-photo src="/doom-face.svg" alt="">
+          <strong>Doom</strong>
+          <button id="doom-photo-select" type="button">프로필 사진 선택</button>
+          <button id="doom-photo-reset" type="button" hidden>기본 사진으로</button>
+          <input id="doom-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,.heif" hidden>
+        </div>
+        <div id="doom-pane"></div>
+      </section>
+      <section id="view-tower" hidden><h1>관제탑</h1><p id="tower-empty" hidden>현재 실행 중인 세션이 없습니다.</p><div id="tower-grid"></div></section>
+      <section id="view-bots" hidden>
+      <nav class="bots" aria-label="Bot">
+        <div id="bot-tabs"></div>
+        <button class="primary" id="new-bot">+ Bot</button>
+      </nav>
+      <div class="empty" id="empty">
+        <h1>첫 Bot을 만들어 보세요</h1>
+        <p>역할과 작업 폴더를 지정하면 Bot마다 GPT 작업 창을 열 수 있습니다.</p>
+      </div>
+      <section id="board" hidden>
+        <div class="board-header">
+          <div><h1 id="bot-name"></h1><p id="bot-role"></p></div>
+          <div class="actions">
+            <button id="edit-bot">Bot 편집</button>
+            <label class="layout">배치 <select id="layout" aria-label="작업 창 배치">
+              <option value="grid">격자</option><option value="columns">좌우</option><option value="rows">상하</option>
+            </select></label>
+            <button class="primary" id="new-workspace">+ 작업 창</button>
+          </div>
+        </div>
+        <nav id="mobile-workspaces" aria-label="작업 창"></nav>
+        <p id="no-workspaces" class="empty" hidden>작업 창을 추가해 GPT와 대화를 시작하세요.</p>
+        <div id="panes" class="panes"></div>
+        <details id="archived" hidden><summary>닫은 작업 창</summary><div id="archived-list"></div></details>
+      </section>
+      </section>
+    </section>
+  </main>
+  <dialog id="editor">
+    <form id="bot-form">
+      <h2 id="editor-title">Bot</h2>
+      <label>이름<input name="name" maxlength="80" required></label>
+      <label>역할<input name="role" maxlength="120"></label>
+      <label>페르소나<textarea name="persona" maxlength="6000" rows="5"></textarea></label>
+      <label>Mac 작업 폴더<input name="folder" required placeholder="/Users/…"></label>
+      <label>작업 폴더 수정 허용<input type="checkbox" name="writable"></label>
+      <div id="notification-key-settings" hidden>
+        <button type="button" id="issue-notification-key">알림 발신 키 발급·교체</button>
+        <button type="button" id="revoke-notification-key">알림 발신 해제</button>
+        <input id="notification-key" aria-label="알림 발신 키" readonly hidden>
+      </div>
+      <p id="editor-error" role="status" hidden></p>
+      <div class="actions">
+        <button type="button" id="delete-bot" class="danger">Bot 삭제</button>
+        <button type="button" id="cancel-bot">취소</button>
+        <button class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="workspace-dialog">
+    <form id="workspace-form">
+      <h2>새 작업 창</h2>
+      <label>작업 이름<input name="title" required maxlength="100"></label>
+      <p id="workspace-error" role="status" hidden></p>
+      <div class="actions"><button type="button" id="cancel-workspace">취소</button><button class="primary">열기</button></div>
+    </form>
+  </dialog>
+  <dialog id="usage-dialog">
+    <div class="actions dialog-header"><h2>GPT 사용량</h2><button id="close-usage">닫기</button></div>
+    <p>UTC 날짜 기준 · 토큰을 확인한 요청만 합계에 포함합니다.</p>
+    <div id="usage-list"></div>
+  </dialog>
+  <dialog id="database-dialog">
+    <div class="dialog-header actions"><h2>DB</h2><button id="db-close">×</button></div>
+    <div id="db-content"></div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Local Doom data and personal bot projects
+/.doom/
+/local-bots/
+/.cargo/config
+/.cargo/config.toml
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.key
+*.pem
+
+# Build output and macOS metadata
+/target/
+/dist/
+.DS_Store
