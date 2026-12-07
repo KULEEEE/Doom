@@ -783,8 +783,21 @@ function paintTurns(pane, turns) {
       warning.append(" ",button(t("작업 중단"),event=>stopTurn(pane.workspace,turn.id,event.currentTarget)));
       fragment.append(warning);
     }
-    if(turn.status==="queued")fragment.append(element("small",language==="en"?"Waiting for this session":"이 세션의 이전 작업을 기다리는 중","state"));
-    if (turn.output) fragment.append(addCopyButton(renderMarkdown(turn.output), turn.output, "답변 복사"));
+    if(turn.status==="queued")fragment.append(element("small",language==="en"?"Waiting for an earlier task":"앞선 작업이 끝나기를 기다리는 중","state"));
+    if (turn.output) {
+      const reply = addCopyButton(renderMarkdown(turn.output), turn.output, "답변 복사");
+      if (pane.workspace === -1) {
+        const avatar = element("img", "", "doom-reply-face");
+        avatar.dataset.doomPhoto = "";
+        avatar.src = doomPhotoUrl || "/doom-face.svg";
+        avatar.alt = "Doom";
+        const row = element("div", "", "doom-reply");
+        row.append(avatar, reply);
+        fragment.append(row);
+      } else {
+        fragment.append(reply);
+      }
+    }
     if (turn.error) fragment.append(element("div", t(turn.error), "message error"));
   }
   pane.messages.replaceChildren(fragment);

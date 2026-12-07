@@ -78,6 +78,21 @@ impl App {
     }
 }
 
+// Keep a second server from running startup recovery on live turns. SQLite
+// readers use the database file independently of this process lock.
+fn open_server_db(dir: &std::path::Path) -> Result<(fs::File, Connection), Box<dyn std::error::Error>> {
+    let lock = fs::OpenOptions::new().read(true).write(true).create(true)
+        .truncate(false).open(dir.join("server.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err("Another Doom server is using this data directory".into()),
+        Err(std::fs::TryLockError::Error(err)) => return Err(err.into()),
+    }
+    let db = Connection::open(dir.join("doom.sqlite3"))?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+    Ok((lock, db))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::args().nth(1).as_deref() == Some("account-setup") {
@@ -106,8 +121,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .mode(0o700)
         .create(&path)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    let mut db = Connection::open(std::path::Path::new(&path).join("doom.sqlite3"))?;
-    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA locking_mode=EXCLUSIVE;")?;
+    let (_server_lock, mut db) = open_server_db(std::path::Path::new(&path))?;
     let migration = db.transaction()?;
     migration.execute_batch(include_str!("schema.sql"))?;
     migration.execute_batch(include_str!("accounts.sql"))?;

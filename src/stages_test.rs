@@ -88,7 +88,7 @@ esac
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let result = self.call("read_output", json!({"turn":id})).await;
-                if result[0]["status"] != "running" {
+                if !matches!(result[0]["status"].as_str(), Some("queued" | "running")) {
                     assert_eq!(result[0]["status"], "completed", "{result}");
                     return result[0]["output"].as_str().unwrap().into();
                 }
@@ -186,10 +186,11 @@ async fn stage3_chat_dispatch_and_readonly_schedule() {
         Some((1, "another", parent)),
         &["src/lib.rs".into()],
     )
-    .unwrap_err();
-    assert_eq!(collision.0, StatusCode::CONFLICT);
+    .unwrap();
+    assert_eq!(f.app.db().unwrap().query_row("SELECT status FROM turns WHERE id=?", [collision], |r| r.get::<_, String>(0)).unwrap(), "queued");
     let id = job["turn"].as_i64().unwrap();
     assert_eq!(f.output(id).await, "fresh");
+    assert_eq!(f.output(collision).await, "fresh");
     assert_eq!(f.output(parent).await, "Doom");
     let listed = f.call("list_agents", json!({})).await;
     assert!(listed[0]["workspaces"]
@@ -902,4 +903,24 @@ fn source_retention_boundaries_recovery_and_restart() {
     assert!(db.prepare("PRAGMA foreign_key_check").unwrap().query([]).unwrap().next().unwrap().is_none());
     drop(db);
     fs::remove_file(dir).unwrap();
+}
+
+
+#[test]
+fn running_server_allows_readers_and_excludes_duplicate_servers() {
+    let dir = env::temp_dir().join(format!("doom-lock-{}", Uuid::new_v4()));
+    fs::create_dir(&dir).unwrap();
+    let (lock, mut db) = open_server_db(&dir).unwrap();
+    db.execute_batch("CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(1)").unwrap();
+    let reader = Connection::open_with_flags(dir.join("doom.sqlite3"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let read = || reader.query_row("SELECT value FROM sample", [], |r| r.get::<_, i64>(0)).unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute("UPDATE sample SET value=2", []).unwrap();
+    assert_eq!(read(), 1);
+    assert!(open_server_db(&dir).is_err());
+    tx.commit().unwrap();
+    assert_eq!(read(), 2);
+    drop((reader, db, lock));
+    drop(open_server_db(&dir).unwrap());
+    fs::remove_dir_all(dir).unwrap();
 }

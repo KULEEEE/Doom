@@ -85,6 +85,20 @@ button[aria-pressed=true] { color: var(--accent); border-color: var(--accent); }
 .message.user { background: #302548; align-self: end; max-width: 92%; }
 .message.error { color: #ffacba; }
 .message-block { min-width: 0; }
+.doom-reply {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: start;
+  gap: .45rem;
+  width: fit-content;
+  max-width: 100%;
+}
+.doom-reply-face {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  object-fit: cover;
+}
 .message-block.user-block { align-self: flex-end; width: fit-content; max-width: 92%; margin-left: auto; }
 .message-block.user-block > .message { max-width: 100%; }
 .message-actions { display: flex; justify-content: flex-end; }
