@@ -1,6 +1,6 @@
 # Doom
 
-[English](README.en.md) · [한국어](README.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md)
 
 **Doom 是在 Mac 上运行的本地 Codex 框架。它管理子智能体的工作会话，并把项目决策及其所依据的对话原文保存在本机的 SQLite 数据库中。**
 

@@ -1,107 +1,110 @@
 # Doom
 
-[English](README.en.md) · [한국어](README.md) · [简体中文](README.zh-CN.md)
+[English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md)
 
-**Doom은 하위 에이전트의 작업 세션을 관리하고, 프로젝트의 결정과 그 근거가 된 대화 원문을 내 Mac의 SQLite에 저장하는 로컬 Codex 하네스입니다.**
+**Doom is a local Codex harness that manages other agents’ work sessions and stores project decisions alongside the original conversations in SQLite on your Mac.**
 
-“지난번에 멈춘 그래프 작업은 결국 끝났어?” Doom은 중단 당시의 대화에서 ‘작업 재개’로 연결된 후속 기록을 찾아 무엇을 구현하고 검증했는지 답합니다. 관리자는 그래프에서 두 기록을 열어 당시 질문과 답변을 직접 읽을 수 있습니다.
+“Did we ever finish that graph work we paused?” Doom can find the conversation where work stopped, follow its link to the session where work resumed, and tell you what was implemented and verified. An administrator can open both records in the graph and read the original questions and answers.
 
-![프로젝트 결정과 그 이유를 묻는 영어 예시 대화](docs/images/doom-chat.png)
+![Example Doom chat about recording a project decision and its rationale](docs/images/doom-chat.png)
 
-DB 관리와 Bot 생성 화면을 설명하는 예시 이미지입니다.
+Illustrative examples of database management and bot creation.
 
-![DB 관리 화면 예시](docs/images/database-illustration.png)
+![Database management illustration](docs/images/database-illustration.png)
 
-![Bot 생성 화면 예시](docs/images/bot-illustration.png)
+![Bot creation illustration](docs/images/bot-illustration.png)
 
-## Doom의 하네스 2.0
+## What Doom means by Harness 2.0
 
-Doom에서 ‘하네스 2.0’은 상위 에이전트인 Doom이 하위 에이전트의 작업 세션과 그 세션에서 나온 기록을 함께 관리하는 구조를 뜻합니다. Doom은 요청에 맞는 봇을 골라 주제별 작업 창에 일을 맡깁니다. 같은 봇의 같은 주제라면 저장된 Codex 스레드에서 작업을 이어가고, Doom은 진행 상황과 결과를 원래 대화로 가져옵니다. 담당 봇이 없으면 Doom이 직접 처리합니다.
+Doom uses “Harness 2.0” to describe how a parent agent manages both its workers’ sessions and the records those sessions produce. Doom picks a bot for each request and delegates the work in a topic-specific window. When you return to the same topic with the same bot, it resumes the saved Codex thread. Doom brings progress and results back to the conversation where you asked. If no bot matches, Doom handles the request itself.
 
-Codex가 작업을 수행하면 Doom은 질문과 답변을 내 Mac의 SQLite에 원문으로 저장합니다. 프로젝트의 결정·규칙·예외를 장기 기억으로 남길 때는 근거가 된 원문을 연결할 수 있습니다. 다음 세션에서 “그때 왜 그렇게 정했지?”라고 물으면 Doom이 현재 적용되는 규칙과 질문에 관련된 대화를 골라 Codex에 전달합니다.
+Doom saves each question and answer verbatim in SQLite. When you keep a project decision, rule, or exception in long-term memory, you can link it to the exchange that explains it. Ask “Why did we decide that?” in a later session, and Doom supplies Codex with the rules that still apply and conversations relevant to your question.
 
-이 기억 시스템에는 AI 에이전트 기억 연구 네 편에서 가져온 아이디어를 구현했습니다.
+Doom implements ideas from four papers on AI agent memory.
 
-| 참고한 연구 | Doom에 구현한 기능 |
+| Research | Implementation in Doom |
 | --- | --- |
-| [MemoryOS](https://arxiv.org/abs/2506.06326) | 필수 규칙과 최근 대화를 먼저 담고, 남은 입력 예산 안에서 질문과 관련된 과거 대화와 장기 기억을 고릅니다. |
-| [HippoRAG](https://arxiv.org/abs/2405.14831) | 검색된 기록에서 관계를 한 단계 따라갑니다. 중단 당시의 대화를 찾으면 그 작업을 재개한 기록도 답변에 활용할 수 있습니다. |
-| [SYNAPSE](https://arxiv.org/abs/2601.02744v3) | 질문·답변 한 쌍을 그래프의 노드로 저장하고 같은 작업 창의 앞뒤 대화를 연결합니다. 노드를 열면 당시 발언을 그대로 읽을 수 있습니다. |
-| [Selective Forgetting](https://arxiv.org/abs/2608.28978) | 최근 사용 시점, 사용 횟수, 연결 수, 이후 쌓인 대화 수로 관리자 원문의 보존 점수를 계산합니다. 주기적으로 점수가 낮은 원문과 연결선을 삭제합니다. |
+| [MemoryOS](https://arxiv.org/abs/2506.06326) | Include mandatory rules and recent exchanges first, then use the remaining input budget for relevant past conversations and long-term memories. |
+| [HippoRAG](https://arxiv.org/abs/2405.14831) | Follow one relationship from a search result. Finding the exchange where a task stopped can also surface the record of its resumption. |
+| [SYNAPSE](https://arxiv.org/abs/2601.02744v3) | Store each question and answer as a graph node and link consecutive exchanges in the same work window. Open a node to read the original wording. |
+| [Selective Forgetting](https://arxiv.org/abs/2608.28978) | Score retention of administrator conversation records by recency and frequency of use, link count, and the number of subsequent exchanges. Periodically remove low-scoring records and their links. |
 
-## 로컬 실행
+## Run locally
 
-Mac에 Rust, Cargo, Codex CLI를 설치한 뒤 실행합니다. 첫 실행에서 사용할 Doom 계정은 터미널에서 만듭니다.
+Install Rust (including Cargo) and the Codex CLI on your Mac. In the project directory, sign in to Codex with your ChatGPT account and create your local Doom account before starting the server.
 
 ```sh
 git clone https://github.com/KULEEEE/Doom.git
 cd Doom
 codex login
+codex login status
 cargo run -- account-setup
 cargo run
 ```
 
-최초 실행 전 서버를 종료한 상태에서 프로젝트 폴더의 터미널에서 `cargo run -- account-setup`을 실행해 아이디와 12자 이상의 비밀번호를 설정합니다. `DOOM_DATA_DIR`을 사용하는 경우 서버와 같은 값을 지정하세요. 이 명령은 로컬 터미널에서만 실행되며 기존 계정을 덮어쓰지 않습니다. 이후 `cargo run`으로 서버를 시작하고 Mac 브라우저에서 `http://127.0.0.1:4317`을 열어 로그인합니다. 아이폰에서는 기존 Tailscale HTTPS 주소를 사용합니다. 로그아웃하면 현재 세션이 폐기되며 세션은 12시간 후 또는 서버 재시작 시 만료됩니다. 비밀번호는 무작위 salt와 PBKDF2-HMAC-SHA256으로 저장됩니다. 계정 정보는 기존 대화 및 사용량과 별도 테이블에 보관됩니다. Mac에서 Codex CLI를 설치하고 `codex login`에서 ChatGPT 계정으로 로그인합니다. Doom 채팅은 Codex CLI의 stdio app-server에서 응답 조각을 받아 저장하고, Bot은 작업 폴더에서 `codex exec --json`을 실행합니다. 모델은 CLI 기본값을 사용하며 `DOOM_MODEL`로 지정할 수 있습니다. CLI 실행 경로는 `DOOM_CODEX_BIN`으로 지정합니다. 데이터는 `.doom/doom.sqlite3`에 저장됩니다. `DOOM_DATA_DIR`와 `DOOM_PORT`를 지정해 별도 데이터와 포트로 띄울 수 있습니다.
+Run account setup in a local terminal while the server is stopped. Set a username and a password of at least 12 characters. Setup preserves existing accounts. If you set `DOOM_DATA_DIR`, use the same value for setup and the server. Open `http://127.0.0.1:4317` on your Mac and sign in. On iPhone, use your Tailscale HTTPS address. Logging out invalidates the current session. Sessions also expire after 12 hours or when the server restarts. Passwords are stored using PBKDF2-HMAC-SHA256 with a random salt. Account data lives in tables separate from conversations and usage.
 
-첫 로컬 계정과 기존 봇·작업 창·대화·사용량은 관리자입니다. 관리자는 웹 상단의 `계정 관리`에서 일반 계정을 만들고 봇별 체크 상자로 접근을 부여하거나 회수합니다. 일반 계정은 배정된 봇만 보고, 자신의 대화·기억·예약·텍스트 파일과 결과물만 사용합니다. 일반 계정의 봇 작업은 해당 봇 폴더에서 읽기 전용 Codex 실행으로 처리되고 Doom MCP 내부 도구를 연결하지 않습니다. 권한 회수는 다음 폴링과 출력 저장 시점에 적용되고 실행 중인 결과는 `revoked`로 끝납니다. 새 SQLite 테이블만 추가하므로 기존 자료는 관리자 쪽에 그대로 남습니다.
+Doom chat receives response chunks from the Codex CLI app-server over stdio and saves them. Bots run `codex exec --json` in their work directories. Doom uses the CLI’s default model. Set `DOOM_MODEL` to choose a model or `DOOM_CODEX_BIN` to specify the CLI executable. The database defaults to `.doom/doom.sqlite3`. Use `DOOM_DATA_DIR` and `DOOM_PORT` to run with a separate data directory and port.
 
-GPT 작업 실행은 브라우저 연결과 독립적입니다. 브라우저가 돌아오면 생성 중이거나 완료된 응답을 다시 읽습니다. 서버 재시작 시 진행 중이었던 응답은 저장된 부분까지 남고 중단 상태로 바뀝니다. Bot의 기본 권한은 읽기 전용입니다. Bot 편집에서 ‘작업 폴더 수정 허용’을 켜면 이후 작업은 Codex의 workspace-write 샌드박스로 실행합니다. 같은 Bot의 같은 주제를 다시 열면 저장된 Codex 스레드 ID를 사용합니다. 1단계에서 작성한 대화는 저장된 원문을 바탕으로 첫 스레드를 시작합니다. 사용량 화면에는 Doom 턴 수와 CLI가 제공한 토큰 수가 표시됩니다.
+The first local account is the administrator and owns existing bots, work windows, conversations, and usage records. Under Account management (계정 관리), the administrator can create member accounts and grant or revoke access using each bot’s checkbox. Members see only assigned bots and use their own conversations, memories, schedules, text files, and outputs. Member tasks run Codex read-only in the bot directory without internal Doom MCP tools. Revocation takes effect on the next poll or output save. In-progress results end with status `revoked`. Account migration adds SQLite tables and keeps existing data with the administrator.
 
-## 채팅 입력과 관제탑
+Tasks keep running if the browser disconnects. Reconnect to read a response in progress or one that has finished. If the server restarts, Doom keeps the partial response and marks it interrupted. Bots default to read-only. In the bot editor, enable “작업 폴더 수정 허용” to run subsequent tasks in the Codex workspace-write sandbox. Reopening a topic for the same bot uses its saved Codex thread ID. For conversations created in stage 1, Doom starts the first thread from the saved original exchange. The usage view shows Doom turn counts and token counts reported by the CLI.
 
-Doom에서 Enter는 전송, Shift+Enter는 줄바꿈입니다. 한국어 입력기를 사용하는 동안에는 조합이 완료된 후 전송합니다. 작업 중에는 입력창에 생각 중, 사용 중인 도구, 답변 작성 상태가 표시됩니다.
+## Chat and the control tower
 
-첨부 버튼으로 사진과 동영상을 한 번에 최대 4개, 총 24 MiB까지 선택할 수 있습니다. 원본은 서버 DB에 저장되며 대화 기록에서 파일 이름을 눌러 내려받을 수 있습니다. 모델에는 사진의 JPEG 미리보기와 동영상 재생 시간의 10%, 50%, 90% 지점에서 추출한 장면을 보냅니다. 음성은 처리하지 않습니다. 브라우저에서 디코딩할 수 있는 형식만 전송됩니다.
+Press Enter to send and Shift+Enter for a new line. When using a Korean input method, the input waits for composition to finish before sending. During a task, the input area shows when the agent is thinking, using a tool, or writing its answer.
 
-Bots에서 Bot을 만들고 편집하거나 작업 창을 열 수 있습니다. 관제탑은 Doom, 직접 연 Bot, 위임·예약 작업을 함께 조회하며 약 1.4초마다 실행 중인 세션을 갱신합니다. 종료된 작업 기록은 원래 대화와 DB에서 확인할 수 있습니다.
+Attach up to four photos and videos per message, totaling up to 24 MiB. Download originals from the server database by selecting their filenames in chat history. The model receives JPEG previews of photos and video frames taken at 10%, 50%, and 90% of the duration. Audio is excluded. The browser must be able to decode the format.
 
-Doom 채팅 상단에서 프로필 사진을 선택하거나 기본 사진으로 되돌릴 수 있습니다. 사진은 서버의 SQLite에 저장되며 관리자 계정으로 로그인한 기기에서 Doom 아이콘에 적용됩니다.
+Use Bots to create or edit a bot or open a work window. The control tower shows Doom sessions, bots you opened directly, and delegated and scheduled tasks. It refreshes active sessions about every 1.4 seconds. Completed work remains available in the original conversation and the DB view.
 
-## 아이폰 원격 접속
+Choose a profile photo or restore the default from the Doom chat header. Doom stores the photo in SQLite and applies it to its icons on devices signed in as the administrator.
 
-Tailscale 정책에서 등록한 아이폰의 Tailscale IP를 출발지, Mac의 Tailscale IP를 목적지, `tcp:443`을 대상으로 허용합니다. 기존 광범위한 규칙이 같은 목적지와 포트를 허용하는지도 확인합니다. 아이폰 이외 기기에서 이 포트가 차단되는 것을 확인한 후 Tailscale Serve의 사설 HTTPS 프록시를 사용합니다.
+## Remote access from iPhone
+
+In your Tailscale policy, allow traffic from the registered iPhone’s Tailscale IP to the Mac’s Tailscale IP on `tcp:443`. Check for broader rules that also allow this destination and port. Verify that other devices cannot access the port, then start the private HTTPS proxy with Tailscale Serve.
 
 ```sh
 tailscale serve --bg --https=443 http://127.0.0.1:4317
 ```
 
-Serve가 표시하는 `https://….ts.net` 주소를 서버의 `DOOM_REMOTE_ORIGIN`에 정확히 설정하고 Doom을 시작합니다. 주소 끝에는 슬래시를 붙이지 않습니다. 아이폰 Safari에서 해당 주소를 열고 설정한 Doom 계정으로 로그인합니다. 아이폰 셀룰러 연결, 화면 잠금 후 복귀, 다른 기기 차단을 확인합니다.
+Set the server’s `DOOM_REMOTE_ORIGIN` to the exact `https://….ts.net` address Serve prints, without a trailing slash, and start Doom. Open that address in iPhone Safari and sign in to your Doom account. Check access over cellular, reconnection after locking the screen, and blocking of other devices.
 
-## 검증
+## Verification
 
 ```sh
 cargo test
 ```
 
-Rust 통합 테스트는 실제 Doom 서버를 임시 포트에서 띄웁니다. 자동 HTTP 검증은 임시 DB에서 토큰, Origin, Bot CRUD, 작업 창 한도, 닫기와 다시 열기, 서버 재시작 후 복원을 확인합니다. 테스트는 모의 CLI로 메시지와 토큰 저장도 확인합니다. 실제 모델 호출 검증은 ChatGPT 로그인 후 서버의 작업 창에서 메시지를 보내고, 출력이 이어서 표시되는지와 사용량에 요청·토큰이 기록되는지 확인합니다.
+Rust integration tests start a Doom server on a temporary port. HTTP tests use a temporary database to check tokens, Origin handling, bot CRUD, work-window limits, closing and reopening windows, and restoration after restart. A mock CLI verifies message and token storage. To verify a live model call, sign in to ChatGPT through the CLI, send a message in a server work window, and check streaming output and request and token counts in the usage view.
 
-## Doom 채팅과 DB
+## Doom chat and the database
 
-- Doom에게 등록된 Bot과 주제를 지정해 일을 부탁하면, Doom이 stdio MCP를 통해 작업을 위임합니다. Bot 탭에서 작업을 열 수 있고 Doom에서 진행 상황 조회나 중단을 요청할 수 있습니다. 선언한 파일 경로의 상하위 중복도 확인합니다. 수정 권한이 있고 파일을 지정하지 않은 작업은 Bot 폴더 전체를 예약합니다.
-- DB의 세션 탭에서 주제, 상태, CLI 스레드, 최근 결과를 확인합니다. 기억에는 종류, 적용 Bot, 기한, 잠금, 태그, 근거 원문 ID를 지정할 수 있습니다. 수정 이력과 아카이브를 보존합니다. 활성 핵심 기억은 해당 범위의 턴에 포함합니다.
-- DB를 열면 기억 그래프가 표시됩니다. 기억 선택, 관계 탐색, 근거 원문과 변경 이력 조회가 가능합니다. 원문 검색은 SQLite FTS5를 사용합니다. 기억 관계를 추가하면 검색에서 한 단계 확장할 수 있습니다. 원문 ID를 눌러 당시 발화와 답변 전체를 확인합니다.
-- 예약은 Mac 현지 시각의 `HH:MM` 또는 `every:N`분입니다. Doom 실행 중에 처리하며, 잠자기나 종료 중 놓친 예약은 복귀 후 한 번 실행합니다. 채팅이 바쁘면 다음 확인 때 처리합니다. 예약은 읽기 전용 도구를 사용하며 응답이 정확히 `NOTHING`이면 채팅에서 숨깁니다.
-- DB의 측정 탭은 자동 집계된 모델 턴·토큰과 기존 측정 기록을 조회합니다. 검색 비교는 같은 질문과 UTF-8 바이트 예산에서 정답 원문의 결정 구절이 실제 발췌에 들어왔는지 검사합니다. 실험 발췌와 CLI가 보고한 실제 토큰 수를 별도로 기록합니다.
+- Name a registered bot and topic in your request to delegate work through stdio MCP. Open the task in Bots or ask Doom to check progress or stop it. Doom checks declared paths for overlaps, including ancestor and descendant paths. A write-enabled task with no declared files reserves the entire bot directory.
+- The DB sessions tab shows the topic, status, CLI thread, and latest result. A memory can specify its type, applicable bot, expiry, lock, tags, and supporting source IDs. Doom preserves edits and archives and includes active core memories in turns within their scope.
+- Open DB to explore the memory graph, select memories, follow relationships, and inspect source records and revision history. Source search uses SQLite FTS5. Adding relationships between memories lets searches expand one hop. Select a source ID to read the full prompt and answer.
+- Schedule a task at `HH:MM` in the Mac’s local time or every N minutes with `every:N`. Doom processes schedules while running. A schedule missed during sleep or shutdown runs once on return. If chat is busy, Doom handles it on a later check. Scheduled tasks use read-only tools. A response of exactly `NOTHING` is hidden from chat.
+- The DB measurements tab shows aggregated model turns and tokens alongside earlier measurements. Retrieval comparisons use the same question and UTF-8 byte budget to check whether the retrieved excerpt contains the decision passage from the expected source. Experimental excerpts and actual CLI-reported token counts are recorded separately.
 
-## 2·3단계 검증
+## Stage 2 and 3 tests
 
-`cargo test --bin doom`은 기존 DB에서의 원문 이관, 기억 잠금과 이력, 주제 재개, Doom 스트리밍 프로토콜, 작업 위임·충돌·조회, 읽기 전용 예약과 조용한 응답 처리를 모의 Codex로 확인합니다. `cargo test`는 루프백 포트에서 서버를 실행하는 HTTP 테스트도 포함합니다.
+`cargo test --bin doom` uses a mock Codex to check source migration from an existing DB, memory locking and history, topic resumption, Doom’s streaming protocol, task delegation, conflicts and status queries, read-only schedules, and silent responses. `cargo test` also runs HTTP tests on a loopback port.
 
-실제 구독 세션과 MCP 왕복은 임시 DB에서 다음 명령으로 검증합니다. 이 테스트는 구독 사용량을 소비합니다.
+To verify a live subscription session and MCP round trip using a temporary database, run the following test. It consumes subscription usage.
 
 ```sh
 cargo test --test stage1 real_codex_doom_memory_roundtrip -- --ignored
 ```
 
-## 봇에서 알림 보내기
+## Send notifications from a bot
 
-봇을 만든 뒤 **Bots → Bot 편집 → 알림 발신 키 발급·교체**를 선택합니다. 다음에 실행하는 해당 봇의 작업은 `publish_notification` 도구로 관리자에게 알림을 보낼 수 있습니다. 독립 실행하는 봇 프로그램도 같은 권한으로 전송할 수 있습니다. 화면에 한 번 표시된 키를 그 프로그램의 로컬 설정에 저장합니다.
+Each installation uses its own accounts and SQLite database. Complete local setup above, create a bot, and select **Bots → Bot 편집 → 알림 발신 키 발급·교체** to issue or rotate its notification key. On its next task, the bot can notify the administrator with `publish_notification`. A standalone bot program can send with the same permissions. Save the key shown once in that program’s local settings.
 
 ```sh
 curl --fail-with-body http://127.0.0.1:4317/internal/notifications \
   -H "Authorization: Bearer $DOOM_NOTIFICATION_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"key":"report-001","title":"보고서 준비 완료","body":"이번 주 보고서를 작성했습니다."}'
+  -d '{"key":"report-001","title":"Report ready","body":"This week’s report is ready."}'
 ```
 
-같은 사건을 재시도할 때는 같은 키와 내용을 보냅니다. 서버가 인증 정보에서 발신 봇과 수신 계정을 결정합니다. 발신 키를 교체하거나 해제하면 이전 키는 즉시 만료됩니다. 일반 계정에 배정된 봇은 관리자가 `PUT /api/bots/{bot}/notification-senders/{account}`로 그 계정 전용 키를 발급할 수 있습니다. 같은 경로의 `DELETE`로 회수합니다.
+When retrying the same event, send the same event key and content. The server identifies the sending bot and recipient account from the credentials. Rotating or revoking the sender key immediately invalidates the old key. For a bot assigned to a member, an administrator can issue an account-specific key with `PUT /api/bots/{bot}/notification-senders/{account}` and revoke it with `DELETE` on the same path.
