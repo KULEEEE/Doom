@@ -183,13 +183,7 @@ pub async fn chat(
                 send(&mut stdin, json!({"method":"initialized"})).await?;
                 let cwd =
                     std::fs::canonicalize(&task.folder).map_err(|_| "Missing Doom directory")?;
-                let sandbox = if task.owner_mac {
-                    "danger-full-access"
-                } else if task.writable && task.workspace > 0 {
-                    "workspace-write"
-                } else {
-                    "read-only"
-                };
+                let sandbox = task.sandbox();
                 send(&mut stdin,json!({"id":2,"method":"thread/start","params":{"cwd":cwd,"developerInstructions":task.instructions,"ephemeral":true,"sandbox":sandbox,"approvalPolicy":"never","modelProvider":"openai","model":model}})).await?;
             }
             (None, Some(2)) => {

@@ -28,6 +28,18 @@ pub struct Invocation {
     pub capability: Option<String>,
 }
 
+impl Invocation {
+    pub(crate) fn sandbox(&self) -> &'static str {
+        if !self.scheduled && (self.owner_mac || (self.workspace > 0 && self.writable)) {
+            "danger-full-access"
+        } else if self.writable {
+            "workspace-write"
+        } else {
+            "read-only"
+        }
+    }
+}
+
 fn resolve_file(root: &FilePath, name: &str) -> Result<PathBuf, Error> {
     let candidate = FilePath::new(name);
     if candidate.is_absolute()

@@ -9,7 +9,7 @@ const english = new Map(Object.entries({
   "답변 복사": "Copy answer",
   "복사했습니다.": "Copied.",
   "복사하지 못했습니다. 브라우저의 클립보드 권한을 확인하세요.": "Could not copy. Check your browser's clipboard permissions.",
-  "작업 폴더 수정 허용": "Allow changes to the working folder",
+  "호스트 권한으로 실행": "Run with host permissions",
   "관제탑": "Control room",
   "현재 실행 중인 세션이 없습니다.": "No sessions are running.",
   "생각 중…": "Thinking\u2026",

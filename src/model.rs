@@ -92,11 +92,7 @@ impl Codex {
                 "-c",
                 "model_provider=\"openai\"",
                 "--sandbox",
-                if task.writable {
-                    "workspace-write"
-                } else {
-                    "read-only"
-                },
+                task.sandbox(),
                 "--cd",
             ])
             .arg(&task.folder);
