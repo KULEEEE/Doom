@@ -24,7 +24,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     env, fs,
-    os::unix::fs::DirBuilderExt,
     sync::{Arc, Mutex},
 };
 use subtle::ConstantTimeEq;
@@ -116,10 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let path = env::var("DOOM_DATA_DIR").unwrap_or_else(|_| ".doom".into());
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&path)?;
+    create_data_dir(&path)?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let (_server_lock, mut db) = open_server_db(std::path::Path::new(&path))?;
     let migration = db.transaction()?;
@@ -336,16 +332,24 @@ fn derive_password(password: &str, salt: &[u8]) -> [u8; 32] {
     hash
 }
 
+fn create_data_dir(path: &str) -> std::io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 fn setup_account() -> Result<(), Box<dyn std::error::Error>> {
     use std::io::{self, IsTerminal, Write};
     if !io::stdin().is_terminal() {
         return Err("Account setup requires a local terminal".into());
     }
     let path = env::var("DOOM_DATA_DIR").unwrap_or_else(|_| ".doom".into());
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&path)?;
+    create_data_dir(&path)?;
     let db = Connection::open(std::path::Path::new(&path).join("doom.sqlite3"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS web_account (id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL, salt BLOB NOT NULL, password_hash BLOB NOT NULL)")?;
     if db.query_row("SELECT EXISTS(SELECT 1 FROM web_account)", [], |r| {
@@ -520,7 +524,7 @@ impl Bot {
         }
         let path = std::path::Path::new(&self.folder);
         if !path.is_absolute() || !path.is_dir() {
-            return Err(invalid("Mac에 있는 작업 폴더의 절대 경로를 입력하세요"));
+            return Err(invalid("서버 컴퓨터에 있는 작업 폴더의 절대 경로를 입력하세요"));
         }
         Ok(())
     }
@@ -770,7 +774,7 @@ async fn usage(State(app): State<Shared>) -> Api {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod stages_test;
 
 #[cfg(test)]

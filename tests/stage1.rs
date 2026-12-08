@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
 use std::{

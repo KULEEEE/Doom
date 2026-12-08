@@ -1,5 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
+#[cfg(target_os = "macos")]
 use std::os::unix::fs::DirBuilderExt;
 
 #[cfg(target_os = "macos")]

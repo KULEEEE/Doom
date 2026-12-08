@@ -11,37 +11,7 @@ use tokio::{
     process::Command,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum OwnerMacMode {
-    Off,
-    Workspace,
-    Host,
-}
-
-impl OwnerMacMode {
-    fn from_local_setting(value: Option<&str>, macos: bool) -> Self {
-        match (macos, value) {
-            (true, Some("1")) => Self::Workspace,
-            (true, Some("host")) => Self::Host,
-            _ => Self::Off,
-        }
-    }
-
-    pub(crate) fn enabled(self) -> bool {
-        self != Self::Off
-    }
-
-    pub(crate) fn sandbox(self, owner_turn: bool) -> &'static str {
-        match (owner_turn, self) {
-            (true, Self::Host) => "danger-full-access",
-            (true, Self::Workspace) => "workspace-write",
-            _ => "read-only",
-        }
-    }
-}
-
 pub struct Codex {
-    pub(crate) mac_control: OwnerMacMode,
     pub(crate) binary: String,
     model: Option<String>,
 }
@@ -49,9 +19,6 @@ pub struct Codex {
 impl Codex {
     pub fn new() -> Self {
         Self {
-            mac_control: OwnerMacMode::from_local_setting(
-                env::var("DOOM_OWNER_MAC_CONTROL").ok().as_deref(), cfg!(target_os = "macos"),
-            ),
             binary: env::var("DOOM_CODEX_BIN").unwrap_or_else(|_| "codex".into()),
             model: env::var("DOOM_MODEL").ok().filter(|name| !name.is_empty()),
         }
@@ -65,7 +32,6 @@ impl Codex {
         let mut command = Command::new(&self.binary);
         command
             .kill_on_drop(true)
-            .env_remove("DOOM_OWNER_MAC_CONTROL")
             .env_remove("DOOM_MAC_TOOLS")
             .env_remove("DOOM_TOOL_TOKEN")
             .env_remove("DOOM_TOOL_ORIGIN")
@@ -315,26 +281,4 @@ pub fn tool_activity(app: &Shared, turn: i64, item: &Value, started: bool) -> Re
     .map_err(|_| "Cannot update tool activity")?;
     crate::console::progress(app, turn);
     Ok(())
-}
-
-#[cfg(test)]
-mod owner_mode_tests {
-    use super::OwnerMacMode;
-
-    #[test]
-    fn local_mode_selects_only_the_authorized_turn_sandbox() {
-        for (setting, macos, expected, owner_sandbox) in [
-            (None, true, OwnerMacMode::Off, "read-only"),
-            (Some("0"), true, OwnerMacMode::Off, "read-only"),
-            (Some("HOST"), true, OwnerMacMode::Off, "read-only"),
-            (Some("host"), false, OwnerMacMode::Off, "read-only"),
-            (Some("1"), true, OwnerMacMode::Workspace, "workspace-write"),
-            (Some("host"), true, OwnerMacMode::Host, "danger-full-access"),
-        ] {
-            let mode = OwnerMacMode::from_local_setting(setting, macos);
-            assert_eq!(mode, expected);
-            assert_eq!(mode.sandbox(true), owner_sandbox);
-            assert_eq!(mode.sandbox(false), "read-only");
-        }
-    }
 }

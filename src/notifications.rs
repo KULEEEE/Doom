@@ -212,5 +212,5 @@ pub fn context(db: &Connection, account: i64, id: i64) -> Result<Value, Error> {
     )?.pop().ok_or_else(missing)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

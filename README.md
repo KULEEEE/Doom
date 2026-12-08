@@ -31,7 +31,7 @@ Doom implements ideas from four papers on AI agent memory.
 
 ## Run locally
 
-Install Rust (including Cargo) and the Codex CLI on your Mac. In the project directory, sign in to Codex with your ChatGPT account and create your local Doom account before starting the server.
+Install Rust (including Cargo) and the Codex CLI on the computer running Doom. In the project directory, sign in to Codex with your ChatGPT account and create your local Doom account before starting the server.
 
 ```sh
 git clone https://github.com/KULEEEE/Doom.git
@@ -42,9 +42,11 @@ cargo run -- account-setup
 cargo run
 ```
 
-Run account setup in a local terminal while the server is stopped. Set a username and a password of at least 12 characters. Setup preserves existing accounts. If you set `DOOM_DATA_DIR`, use the same value for setup and the server. Open `http://127.0.0.1:4317` on your Mac and sign in. On iPhone, use your Tailscale HTTPS address. Logging out invalidates the current session. Sessions also expire after 12 hours or when the server restarts. Passwords are stored using PBKDF2-HMAC-SHA256 with a random salt. Account data lives in tables separate from conversations and usage.
+Run account setup in a local terminal while the server is stopped. Set a username and a password of at least 12 characters. Setup preserves existing accounts. If you set `DOOM_DATA_DIR`, use the same value for setup and the server. Open `http://127.0.0.1:4317` on the computer running Doom and sign in. On iPhone, use your Tailscale HTTPS address. Logging out invalidates the current session. Sessions also expire after 12 hours or when the server restarts. Passwords are stored using PBKDF2-HMAC-SHA256 with a random salt. Account data lives in tables separate from conversations and usage.
 
 Doom chat receives response chunks from the Codex CLI app-server over stdio and saves them. Bots run `codex exec --json` in their work directories. Doom uses the CLI’s default model. Set `DOOM_MODEL` to choose a model or `DOOM_CODEX_BIN` to specify the CLI executable. The database defaults to `.doom/doom.sqlite3`. Use `DOOM_DATA_DIR` and `DOOM_PORT` to run with a separate data directory and port.
+
+Administrator Doom chat runs directly with the permissions of the operating system account that launched Doom on macOS or Windows.
 
 The first local account is the administrator and owns existing bots, work windows, conversations, and usage records. Under Account management (계정 관리), the administrator can create member accounts and grant or revoke access using each bot’s checkbox. Members see only assigned bots and use their own conversations, memories, schedules, text files, and outputs. Member tasks run Codex read-only in the bot directory without internal Doom MCP tools. Revocation takes effect on the next poll or output save. In-progress results end with status `revoked`. Account migration adds SQLite tables and keeps existing data with the administrator.
 

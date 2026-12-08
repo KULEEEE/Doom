@@ -116,7 +116,7 @@ pub async fn chat(
             command.args(["-c", "features.multi_agent=false",
                       "-c", r#"shell_environment_policy.exclude=["DOOM_TOOL_TOKEN","DOOM_TOOL_ORIGIN","DOOM_MAC_TOOLS"]"#]);
         }
-        command.env("DOOM_MAC_TOOLS", if task.owner_mac { "1" } else { "0" });
+        command.env("DOOM_MAC_TOOLS", if cfg!(target_os = "macos") && task.owner_mac { "1" } else { "0" });
     }
     let mut child = command
         .stdin(Stdio::piped())
@@ -183,7 +183,14 @@ pub async fn chat(
                 send(&mut stdin, json!({"method":"initialized"})).await?;
                 let cwd =
                     std::fs::canonicalize(&task.folder).map_err(|_| "Missing Doom directory")?;
-                send(&mut stdin,json!({"id":2,"method":"thread/start","params":{"cwd":cwd,"developerInstructions":task.instructions,"ephemeral":true,"sandbox":if task.writable && task.workspace > 0 { "workspace-write" } else { app.provider.mac_control.sandbox(task.owner_mac) },"approvalPolicy":"never","modelProvider":"openai","model":model}})).await?;
+                let sandbox = if task.owner_mac {
+                    "danger-full-access"
+                } else if task.writable && task.workspace > 0 {
+                    "workspace-write"
+                } else {
+                    "read-only"
+                };
+                send(&mut stdin,json!({"id":2,"method":"thread/start","params":{"cwd":cwd,"developerInstructions":task.instructions,"ephemeral":true,"sandbox":sandbox,"approvalPolicy":"never","modelProvider":"openai","model":model}})).await?;
             }
             (None, Some(2)) => {
                 let thread = msg["result"]["thread"]["id"]
