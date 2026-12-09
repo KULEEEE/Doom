@@ -10,6 +10,8 @@ const english = new Map(Object.entries({
   "복사했습니다.": "Copied.",
   "복사하지 못했습니다. 브라우저의 클립보드 권한을 확인하세요.": "Could not copy. Check your browser's clipboard permissions.",
   "호스트 권한으로 실행": "Run with host permissions",
+  "기억·기록": "Memory and records",
+  "대화 원문 검색": "Search conversations",
   "관제탑": "Control room",
   "현재 실행 중인 세션이 없습니다.": "No sessions are running.",
   "생각 중…": "Thinking\u2026",
@@ -337,7 +339,7 @@ function lock() {
   state.workspaces = [];
   byId("panes").replaceChildren();
   for (const id of ["editor", "usage-dialog", "workspace-dialog","database-dialog"]) byId(id).close();
-  for (const id of ["app", "main-tabs", "usage", "lock","database"]) byId(id).hidden = true;
+  for (const id of ["app", "main-tabs", "usage", "lock","database","original-search"]) byId(id).hidden = true;
   byId("login").hidden = false;
 }
 
@@ -373,29 +375,42 @@ async function login(token, remember = localStorage.getItem("doom-token") === to
   state.doom.root.classList.add("active");
   byId("doom-pane").replaceChildren(state.doom.root);
   window.renderNotificationDraft?.();
-  switchView("doom");
   byId("password").value = "";
   byId("login").hidden = true;
-  for (const id of ["app", "main-tabs", "usage", "lock","database"]) byId(id).hidden = false;
+  for (const id of ["app", "main-tabs", "usage", "lock","database","original-search"]) byId(id).hidden = false;
+  switchView(addressView(), false);
 }
 
 async function loadBots(preferred = state.bot?.id) {
   state.bots = await api("/bots");
+  if (state.doom) updateModelTargets(state.doom.target);
   const bot = state.bots.find((entry) => entry.id === preferred) || state.bots[0] || null;
   await selectBot(bot);
 }
 
-function switchView(view) {
+const mainViews = ["doom", "bots", "tower"];
+function addressView() {
+  const view = location.hash.slice(1);
+  return mainViews.includes(view) ? view : "doom";
+}
+
+window.addEventListener("hashchange", () => {
+  if (state.doom && !state.member) switchView(addressView(), false);
+});
+
+function switchView(view, navigate = true) {
+  if (navigate && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
   state.view=view;
   state.generation++;
-  for(const name of ["doom","bots","tower"]){
+  for(const name of mainViews){
     byId("view-"+name).hidden=name!==view;
     byId("tab-"+name).setAttribute("aria-pressed",String(view===name));
   }
+  byId("view-"+view).querySelector("h1").focus();
   if(view==="bots") loadBots().catch(e=>notice(e.message));
   else refresh();
 }
-for(const view of ["doom","bots","tower"]) byId("tab-"+view).addEventListener("click",()=>switchView(view));
+for(const view of mainViews) byId("tab-"+view).addEventListener("click",()=>switchView(view));
 
 function paintTower(rows){
   const grid=byId("tower-grid");
@@ -408,7 +423,6 @@ function paintTower(rows){
       card.append(element("h2"),element("small"),element("p"),element("pre"));
       const consoleView=element("details","","session-console");
       consoleView.append(element("summary","CLI"),element("pre"));
-      consoleView.open=true;
       card.append(consoleView);
       grid.append(card);
     }
@@ -417,8 +431,7 @@ function paintTower(rows){
     title.textContent=row.topic===row.bot?row.bot:row.bot+" · "+row.topic;
     status.textContent="#"+id+" · "+activityLabel(row.activity,row.output);
     prompt.textContent=row.prompt;
-    output.hidden=consoleView.open;
-    consoleView.ontoggle=()=>{output.hidden=consoleView.open;};
+    output.hidden=!row.output;
     consoleView.firstChild.textContent=row.pid?"CLI · PID "+row.pid:"CLI";
     const log=consoleView.lastChild;
     const text=row.console||"";
@@ -556,6 +569,17 @@ function updatePaneStatus(pane) {
   }
 }
 
+function updateModelTargets(target) {
+  const previous = target.value;
+  target.replaceChildren(new Option(language==="en"?"Doom · Auto":"둠 · 자동",""));
+  for (const bot of state.bots.filter(bot => bot.local_bot)) {
+    target.add(new Option(bot.name, String(bot.id)));
+  }
+  target.value = previous;
+  if (target.selectedIndex < 0) target.selectedIndex = 0;
+  target.hidden = target.options.length === 1;
+}
+
 function createPane(item) {
   const root = element("article", "", "pane");
   const header = element("header", "", "pane-header");
@@ -573,6 +597,13 @@ function createPane(item) {
   const send = element("button", t("보내기"), "primary");
   form.append(input, send);
   const doom=item.id===-1;
+  let target;
+  if(doom){
+    target=element("select");
+    target.setAttribute("aria-label",language==="en"?"Reply from":"응답 담당");
+    updateModelTargets(target);
+    header.insertBefore(target,status);
+  }
   let files=[],picker,feedback,attached,attach;
   if(doom){
     input.required=false;
@@ -597,11 +628,15 @@ function createPane(item) {
       if(next.length>4 || next.reduce((n,f)=>n+f.size,0)>24*1024*1024){notice(t("첨부는 최대 4개, 합계 24 MiB까지 가능합니다."));return;}
       files=next;drawFiles();notice("");
     });
-    input.addEventListener("keydown",e=>{
-      if(e.key!=="Enter" || e.shiftKey || e.isComposing || e.keyCode===229)return;
-      e.preventDefault();
-      if(!e.repeat && !send.disabled)form.requestSubmit();
-    });
+    if (/iPhone/i.test(navigator.userAgent)) {
+      input.enterKeyHint = "enter";
+    } else {
+      input.addEventListener("keydown", e => {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        if (!e.repeat && !send.disabled) form.requestSubmit();
+      });
+    }
     controls.append(attach,input,send);
     form.classList.add("doom-compose");
     const notificationDraft = element("div", "", "notification-draft");
@@ -631,7 +666,7 @@ function createPane(item) {
     adjust(current + (event.key === "ArrowRight" ? 3 : -3));
   });
   root.append(header, messages, form, separator);
-  const pane = { root, messages, status, send, feedback, picker, attach, workspace: item.id, running: item.running, sending: false, signature: null };
+  const pane = { target, transientTurns:[], lastTurn:0, root, messages, status, send, feedback, picker, attach, workspace: item.id, running: item.running, sending: false, signature: null };
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const prompt = input.value;
@@ -646,9 +681,20 @@ function createPane(item) {
       for(const file of files) attachments.push(await prepareFile(file));
       pane.preparing=false;updatePaneStatus(pane);
       if (session !== state.token) return;
-      const result = await api("/workspaces/" + item.id + "/turns", "POST", { prompt, language, attachments, notification_id: notificationId });
+      const targetBot = Number(target?.value) || undefined;
+      const previous = pane.transientTurns.filter(turn=>turn.bot===targetBot).slice(-3);
+      const result = await api("/workspaces/" + item.id + "/turns", "POST", { prompt, language, attachments, target_bot:targetBot, history_bot:targetBot, local_history:previous.map(turn=>({question:turn.question,answer:turn.output})), notification_id: notificationId });
       if (session !== state.token) return;
       window.clearNotificationAttachment?.(notificationId);
+      if(typeof result.answer==="string"){
+        pane.transientTurns.push({bot:result.bot,after:pane.lastTurn,question:prompt,
+          prompt:[prompt,...files.map(file=>file.name)].filter(Boolean).join("\n"),output:result.answer});
+        if(target) target.value=String(result.bot);
+        pane.signature=null;
+        paintTurns(pane,pane.savedTurns || []);
+        files=[];attached.replaceChildren();input.value="";notice("");
+        return;
+      }
       files=[];if(attached)attached.replaceChildren();
       input.value = "";
       pane.running = true;
@@ -761,6 +807,9 @@ function renderMarkdown(source) {
 }
 
 function paintTurns(pane, turns) {
+  pane.savedTurns=turns;
+  pane.lastTurn=turns.at(-1)?.id || 0;
+  turns=[...turns,...pane.transientTurns].sort((a,b)=>(a.id ?? a.after)-(b.id ?? b.after));
   const signature = JSON.stringify(turns);
   if (signature === pane.signature) return false;
   const follow = pane.signature === null || pane.messages.scrollHeight - pane.messages.scrollTop - pane.messages.clientHeight < 80;
@@ -829,10 +878,23 @@ async function refresh() {
   }
 }
 
+function showModelSocket() {
+  const enabled = byId("use-model-service").checked;
+  byId("model-socket-field").hidden = !enabled;
+  byId("bot-form").elements.model_socket.required = enabled;
+}
+byId("use-model-service").onchange = showModelSocket;
+byId("close-created-key").onclick = () => byId("created-key-dialog").close();
+byId("created-key-dialog").onclose = () => { byId("created-key").value = ""; };
+
 function openEditor(bot) {
   const form = byId("bot-form");
   form.reset();
   form.dataset.id = bot?.id || "";
+  byId("create-notification-access").hidden = Boolean(bot);
+  byId("use-model-service").checked = Boolean(bot?.local_bot);
+  form.elements.model_socket.value = bot?.model_socket || "";
+  showModelSocket();
   byId("notification-key-settings").hidden = !bot;
   byId("notification-key").hidden = true;
   if (bot) {
@@ -878,8 +940,13 @@ byId("bot-form").addEventListener("submit", async (event) => {
   const form = event.currentTarget;
   const id = form.dataset.id;
   try {
-    const bot = await api(id ? "/bots/" + id : "/bots", id ? "PUT" : "POST", {...Object.fromEntries(new FormData(form)),writable:form.elements.namedItem("writable").checked});
+    const bot = await api(id ? "/bots/" + id : "/bots", id ? "PUT" : "POST", {...Object.fromEntries(new FormData(form)),writable:form.elements.writable.checked, allow_notifications:form.elements.allow_notifications.checked, model_socket:byId("use-model-service").checked ? form.elements.model_socket.value : ""});
     byId("editor").close();
+    if (bot.token) {
+      byId("created-key").value = bot.token;
+      byId("created-key-dialog").showModal();
+      byId("created-key").select();
+    }
     await loadBots(bot.id);
     notice("");
   } catch (error) {

@@ -1,6 +1,7 @@
 mod accounts;
 mod auth;
 mod console;
+mod local_bot;
 mod live;
 mod mac_control;
 mod mcp;
@@ -510,9 +511,26 @@ struct Bot {
     persona: String,
     folder: String,
     writable: Option<bool>,
+    model_socket: Option<String>,
+    allow_notifications: Option<bool>,
 }
 
 impl Bot {
+    fn configure_model(&self, db: &Connection, id: i64) -> Result<(), Error> {
+        if let Some(socket) = &self.model_socket {
+            let socket = socket.trim();
+            if socket.is_empty() {
+                db.execute("DELETE FROM local_bot_endpoints WHERE bot=?", [id])?;
+            } else {
+                if !std::path::Path::new(socket).is_absolute() {
+                    return Err(invalid("모델 서비스 소켓의 절대 경로를 입력하세요"));
+                }
+                db.execute("INSERT INTO local_bot_endpoints(bot,socket) VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET socket=excluded.socket", params![id, socket])?;
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&mut self) -> Result<(), Error> {
         self.name = self.name.trim().into();
         if self.name.is_empty()
@@ -532,10 +550,10 @@ impl Bot {
 
 async fn bots(State(app): State<Shared>) -> Api {
     let db = app.db()?;
-    collect(&db, "SELECT id,name,role,persona,folder,coalesce((SELECT writable FROM bot_permissions WHERE bot=bots.id),0) FROM bots WHERE id>0 ORDER BY id", [], |row| {
+    collect(&db, "SELECT id,name,role,persona,folder,coalesce((SELECT writable FROM bot_permissions WHERE bot=bots.id),0),(SELECT socket FROM local_bot_endpoints WHERE bot=bots.id) FROM bots WHERE id>0 ORDER BY id", [], |row| {
         Ok(json!({"id":row.get::<_,i64>(0)?, "name":row.get::<_,String>(1)?,
                   "role":row.get::<_,String>(2)?, "persona":row.get::<_,String>(3)?,
-                  "folder":row.get::<_,String>(4)?,"writable":row.get::<_,bool>(5)?}))
+                  "folder":row.get::<_,String>(4)?,"writable":row.get::<_,bool>(5)?,"local_bot":row.get::<_,Option<String>>(6)?.is_some(),"model_socket":row.get::<_,Option<String>>(6)?}))
     })
 }
 
@@ -552,8 +570,14 @@ async fn create_bot(State(app): State<Shared>, Json(mut bot): Json<Bot>) -> Api 
         "INSERT INTO bot_permissions VALUES(?,?)",
         params![id, bot.writable.unwrap_or(false)],
     )?;
+    bot.configure_model(&db, id)?;
+    let key = if bot.allow_notifications.unwrap_or(false) {
+        Some(notifications::issue_sender_key(&db, id, 1)?)
+    } else {
+        None
+    };
     db.commit()?;
-    Ok(Json(json!({"id":id})))
+    Ok(Json(json!({"id":id,"token":key})))
 }
 
 async fn update_bot(
@@ -577,6 +601,7 @@ async fn update_bot(
     if let Some(writable) = bot.writable {
         db.execute("INSERT INTO bot_permissions VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET writable=excluded.writable",params![id,writable])?;
     }
+    bot.configure_model(&db, id)?;
     db.commit()?;
     Ok(Json(json!({"id":id})))
 }
@@ -719,8 +744,17 @@ async fn stop_turn(State(app): State<Shared>, Path((workspace, turn)): Path<(i64
     Ok(Json(json!({"id": turn, "status": "stopped"})))
 }
 
+#[derive(Deserialize, serde::Serialize)]
+struct LocalExchange {
+    question: String,
+    answer: String,
+}
+
 #[derive(Deserialize)]
 struct Prompt {
+    target_bot: Option<i64>,
+    history_bot: Option<i64>,
+    local_history: Option<Vec<LocalExchange>>,
     #[serde(default)]
     attachments: Vec<media::Upload>,
     prompt: String,
@@ -733,7 +767,7 @@ async fn create_turn(
     State(app): State<Shared>,
     Path(id): Path<i64>,
     Json(input): Json<Prompt>,
-) -> Api {
+) -> Result<Response, Error> {
     let reply_language = match input.language.as_deref() {
         Some("en") => "English",
         Some("ko") | None => "Korean",
@@ -745,6 +779,19 @@ async fn create_turn(
     }
     if (prompt.is_empty() && input.attachments.is_empty()) || prompt.chars().count() > 12000 {
         return Err(invalid("메시지는 1~12,000자로 입력하세요"));
+    }
+    if id == -1 && account == 1 && input.notification_id.is_none() {
+        let destination = local_bot::destination(&*app.db()?, &input)?;
+        if let Some((bot, settings)) = destination {
+            let mut input = input;
+            if input.history_bot != Some(bot) {
+                input.local_history = None;
+            }
+            return local_bot::forward(bot, settings, input, reply_language).await;
+        }
+    }
+    if input.target_bot.is_some() {
+        return Err(invalid("로컬 봇을 이 요청에 사용할 수 없습니다"));
     }
     app.provider
         .check_login()
@@ -761,7 +808,7 @@ async fn create_turn(
     message.notification = input.notification_id;
     let metadata_only = message.metadata_only();
     let turn_id = orchestration::launch_web(&app, id, message, reply_language, account)?;
-    Ok(Json(json!({"id":turn_id,"metadata_only":metadata_only})))
+    Ok(Json(json!({"id":turn_id,"metadata_only":metadata_only})).into_response())
 }
 
 async fn usage(State(app): State<Shared>) -> Api {

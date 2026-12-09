@@ -355,3 +355,81 @@ async fn real_codex_doom_memory_roundtrip() {
         .iter()
         .any(|r| r["key"] == "smoke"));
 }
+
+#[tokio::test]
+async fn unavailable_local_bot_does_not_store_turns() {
+    let data = DataDir::new();
+    let server = Server::start(&data.0).await;
+    let db = rusqlite::Connection::open(data.0.join("doom.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO bots(name,role,persona,folder) VALUES('local','','',?)",
+        [data.0.to_str().unwrap()],
+    )
+    .unwrap();
+    let bot = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO local_bot_endpoints VALUES(?, '/nonexistent/bot.sock')",
+        [bot],
+    )
+    .unwrap();
+    let res = server
+        .request(
+            Method::POST,
+            "/api/workspaces/-1/turns",
+            Some(json!({"prompt":"synthetic local request","target_bot":bot})),
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await;
+    assert!(res.text().await.unwrap().contains("로컬 봇"));
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn main_chat_routes_original_attachment_using_bot_registration() {
+    let data = DataDir::new();
+    let server = Server::start(&data.0).await;
+    let db = rusqlite::Connection::open(data.0.join("doom.sqlite3")).unwrap();
+    let socket = PathBuf::from("/tmp").join(format!("{}.sock", uuid::Uuid::new_v4()));
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let route = axum::routing::post(|axum::Json(input): axum::Json<Value>| async move {
+        assert_eq!(input["attachments"][0]["data"], "YWJj");
+        assert_eq!(input["prompt"], "explain this");
+        axum::Json(json!({"answer":"fixture answer"}))
+    });
+    let service = tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().route("/turns", route))
+            .await
+            .unwrap()
+    });
+    db.execute(
+        "INSERT INTO bots(name,role,persona,folder) VALUES('fixture','','','.')",
+        [],
+    )
+    .unwrap();
+    let bot = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO local_bot_endpoints VALUES(?,?)",
+        rusqlite::params![bot, socket.to_str().unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO local_bot_attachment_terms VALUES(?,'sample')",
+        [bot],
+    )
+    .unwrap();
+    let reply: Value = server.request(Method::POST, "/api/workspaces/-1/turns", Some(json!({
+        "prompt":"explain this","attachments":[{"name":"sample.txt","mime":"text/plain","data":"YWJj","frames":[]}]
+    })), StatusCode::OK).await.json().await.unwrap();
+    assert_eq!(reply, json!({"answer":"fixture answer","bot":bot}));
+    for table in ["turns", "attachments"] {
+        let count: i64 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    service.abort();
+    std::fs::remove_file(socket).unwrap();
+}

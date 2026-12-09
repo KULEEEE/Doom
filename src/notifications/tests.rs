@@ -100,6 +100,20 @@ esac
         ).unwrap();
     }
     let router = crate::router(app.clone());
+    for allow in [false, true] {
+        for socket in ["", "/tmp/model.sock"] {
+            let (status, bot) = request(&router, "POST", "/api/bots", "owner",
+                json!({"name":"Capability test","role":"","persona":"","folder":dir.0,
+                       "allow_notifications":allow,"model_socket":socket})).await;
+            assert_eq!(status, 200);
+            assert_eq!(bot["token"].is_string(), allow);
+            let id = bot["id"].as_i64().unwrap();
+            let db = app.db().unwrap();
+            assert_eq!(crate::local_bot::registered(&db, id).unwrap(), !socket.is_empty());
+            let senders: i64 = db.query_row("SELECT count(*) FROM notification_senders WHERE bot=? AND account=1", [id], |row| row.get(0)).unwrap();
+            assert_eq!(senders, i64::from(allow));
+        }
+    }
     let get = |who| request(&router, "GET", "/api/notifications", who, Value::Null);
     assert_eq!(get("anonymous").await.0, 401);
     let (owner_status, owner) = get("owner").await;

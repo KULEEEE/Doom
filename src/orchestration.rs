@@ -270,6 +270,9 @@ fn launch_with_model<'a>(
     let (bot,role,persona,folder,open,thread):(i64,String,String,String,bool,Option<String>)=tx.query_row(
         "SELECT b.id,role,persona,folder,open,cli_id FROM workspaces w JOIN bots b ON b.id=w.bot_id JOIN sessions s ON s.workspace_id=w.id WHERE w.id=?",
         [workspace],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?.ok_or_else(missing)?;
+    if crate::local_bot::registered(&tx, bot)? {
+        return Err(invalid("둠 메인 채팅에서 보내세요"));
+    }
     if !open {
         return Err(conflict("Workspace is closed"));
     }
@@ -422,7 +425,7 @@ fn launch_with_model<'a>(
 // Only the owner can enter the Doom workspace. Member bot chat has its own
 // grant-checked entry point and never reaches this dispatcher.
 fn routing_candidates(db: &Connection, account: i64) -> Result<Vec<Value>, Error> {
-    store::rows(db, "SELECT json_object('id',id,'name',name,'role',coalesce(nullif(trim(role),''),name)) FROM bots WHERE id>0 AND (?1=1 OR EXISTS(SELECT 1 FROM bot_grants WHERE account=?1 AND bot=bots.id)) ORDER BY id", [account])
+    store::rows(db, "SELECT json_object('id',id,'name',name,'role',coalesce(nullif(trim(role),''),name)) FROM bots WHERE id>0 AND id NOT IN (SELECT bot FROM local_bot_endpoints) AND (?1=1 OR EXISTS(SELECT 1 FROM bot_grants WHERE account=?1 AND bot=bots.id)) ORDER BY id", [account])
 }
 
 fn routing_choice(

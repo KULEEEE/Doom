@@ -64,7 +64,7 @@ function displayRecord(parent,record){
   parent.replaceChildren(element("pre",JSON.stringify(record,null,2)));
 }
 
-async function showDatabase(){
+async function showDatabase(focusSearch){
   const generation=++databaseGeneration;
   const data=await api("/database");
   if (generation!==databaseGeneration || !state.token) return;
@@ -111,6 +111,7 @@ async function showDatabase(){
       retention: record, body: record.prompt, source: record.id, bot: record.bot, botName: record.bot_name
     }));
     renderOriginalGraph(databaseView, originals, data.original_edges);
+    if (focusSearch && byId("database-dialog").open) databaseView.querySelector(".original-search input")?.focus();
   }else if(dbSection==="schedules"){
     heading("예약","Schedules",data.schedules.length);
     for(const r of data.schedules){
@@ -129,10 +130,15 @@ async function showDatabase(){
   if (dbSection !== "memory") databaseView.append(detail);
 }
 
-function reloadDatabase(){
-  showDatabase().catch(e=>{databaseView.replaceChildren(element("p",t(e.message)));});
+function reloadDatabase(focusSearch = false){
+  showDatabase(focusSearch).catch(e=>{databaseView.replaceChildren(element("p",t(e.message)));});
 }
 byId("database").addEventListener("click",()=>{byId("database-dialog").showModal();reloadDatabase();});
+byId("original-search").addEventListener("click",()=>{
+  dbSection="originals";
+  byId("database-dialog").showModal();
+  reloadDatabase(true);
+});
 byId("db-close").addEventListener("click",()=>byId("database-dialog").close());
 byId("language").addEventListener("change",()=>{if(byId("database-dialog").open)reloadDatabase();});
 window.addEventListener("resize",()=>{

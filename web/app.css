@@ -17,7 +17,7 @@ button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input, textarea { width: 100%; border: 1px solid var(--line); border-radius: 9px; background: #11131e; padding: .65rem .75rem; }
+input, textarea { width: 100%; border: 1px solid #797e95; border-radius: 9px; background: #11131e; padding: .65rem .75rem; }
 textarea { resize: vertical; }
 .primary { background: var(--accent); color: #21143b; border-color: transparent; font-weight: 700; }
 .danger { color: #ffacba; }
@@ -172,7 +172,7 @@ main:has(#app:not([hidden]) #view-doom:not([hidden])) > #notice {
   padding: .35rem .75rem;
   border-bottom: 1px solid var(--line);
 }
-.doom-profile strong { margin-inline-end: auto; }
+.doom-profile h1 { font-size: inherit; margin-inline-end: auto; }
 .doom-profile button { min-height: 44px; padding-inline: .55rem; font-size: .83rem; }
 .doom-profile-face { width: 2rem; height: 2rem; }
 .doom-profile-face, .brand-face, .tab-face { border-radius: 50%; object-fit: cover; }
@@ -193,7 +193,7 @@ main:has(#app:not([hidden]) #view-doom:not([hidden])) > #notice {
 .db-form label {display:grid;gap:.25rem}
 .db-form input[type=checkbox] {width:auto;justify-self:start}
 .db-detail pre {white-space:pre-wrap;overflow-wrap:anywhere}
-#view-tower>h1 {margin:1.2rem 0 .8rem}
+#view-bots>h1, #view-tower>h1 {margin:1.2rem 0 .8rem}
 #tower-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:.8rem}
 .tower-card {min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:14px;padding:1rem;display:grid;gap:.5rem;grid-template-rows:auto auto auto minmax(0,1fr);height:17rem}
 .tower-card h2,.tower-card p {overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
@@ -318,7 +318,7 @@ main:has(#app:not([hidden]) #view-doom:not([hidden])) > #notice {
 .notification-detail p, .notification-detail li { color: #eeedf5; }
 .notification-detail .notification-sender { color: var(--notification-accent); font-size: .85rem; margin-bottom: .25rem; }
 .notification-body { white-space: pre-wrap; }
-.notification-detail a { color: #bfc8ff; }
+.notification-detail a { display:inline-flex; align-items:center; min-height:44px; color: #bfc8ff; }
 .notification-detail .actions { margin-top: .6rem; flex-wrap: wrap; }
 .notification-draft { padding: .25rem .5rem; flex-wrap: wrap; overflow-wrap: anywhere; }
 #notification-count { min-width: 1.4rem; padding: .1rem .35rem; border-radius: 1rem; background: #433583; color: white; text-align: center; }

@@ -60,9 +60,14 @@ async fn read(
 }
 
 async fn issue_key(State(app): State<Shared>, Path((bot, account)): Path<(i64, i64)>) -> Api {
+    let token = issue_sender_key(&*app.db()?, bot, account)?;
+    Ok(Json(json!({"token": token})))
+}
+
+pub(super) fn issue_sender_key(db: &Connection, bot: i64, account: i64) -> Result<String, Error> {
     let token = Uuid::new_v4().to_string();
     let hash = ring::digest::digest(&ring::digest::SHA256, token.as_bytes());
-    let n = app.db()?.execute(
+    let n = db.execute(
         "INSERT INTO notification_senders(bot,account,token_hash)
          SELECT id,?2,?3 FROM bots WHERE id=?1 AND id>0 AND
          ((?2=1 AND EXISTS(SELECT 1 FROM web_account WHERE id=1)) OR
@@ -73,7 +78,7 @@ async fn issue_key(State(app): State<Shared>, Path((bot, account)): Path<(i64, i
     if n == 0 {
         return Err(missing());
     }
-    Ok(Json(json!({"token": token})))
+    Ok(token)
 }
 
 async fn revoke_key(State(app): State<Shared>, Path((bot, account)): Path<(i64, i64)>) -> Api {

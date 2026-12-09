@@ -4,9 +4,9 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 
 const TOTAL: usize = 24 * 1024 * 1024;
 const TEXT_LIMIT: usize = 16 * 1024;
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 pub struct Upload {
-    name: String,
+    pub(crate) name: String,
     mime: String,
     data: String,
     frames: Vec<String>,

@@ -153,6 +153,9 @@ fn start(
     notification: Option<i64>,
 ) -> Result<(), Error> {
     let grant = epoch(db, id, bot)?;
+    if crate::local_bot::registered(db, bot)? {
+        return Err(invalid("소유자의 둠 메인 채팅에서 보내세요"));
+    }
     let attachment = notification
         .map(|key| notifications::context(db, id, key))
         .transpose()?;
