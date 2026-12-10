@@ -22,6 +22,7 @@
         <button id="tab-doom" type="button"><img class="tab-face" data-doom-photo src="/doom-face.svg" alt="">Doom</button>
         <button id="tab-bots" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 5-3 5 3v6l-5 3-5-3zm10 0 4-2 4 2v6l-4 2-4-2M6 10h4m6 0h2"/></svg>Bots</button>
         <button id="tab-tower" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20h10M9 18l2-7h2l2 7M4 5l3 4m13-4-3 4M7 4l5 4 5-4"/><circle cx="12" cy="9" r="2"/></svg>관제탑</button>
+        <button id="tab-settings" type="button">설정</button>
       </nav>
       <select id="language" aria-label="언어 / Language"><option value="ko">한국어</option><option value="en">English</option></select>
       <button id="accounts-button" hidden>계정 관리</button>
@@ -94,6 +95,14 @@
         <div id="doom-pane"></div>
       </section>
       <section id="view-tower" hidden><h1 tabindex="-1">관제탑</h1><p id="tower-empty" hidden>현재 실행 중인 세션이 없습니다.</p><div id="tower-grid"></div></section>
+      <section id="view-settings" hidden>
+        <h1 tabindex="-1">설정</h1>
+        <form id="doom-model-form">
+          <label>둠 본체 모델<select name="model" disabled></select></label>
+          <button class="primary" disabled>저장</button>
+          <p id="doom-model-status" role="status"></p>
+        </form>
+      </section>
       <section id="view-bots" hidden>
       <h1 tabindex="-1">Bots</h1>
       <nav class="bots" aria-label="Bot">
@@ -133,6 +142,8 @@
       <label>호스트 권한으로 실행<input type="checkbox" name="writable"></label>
       <label id="create-notification-access">둠 알림함에 알림 보내기<input type="checkbox" name="allow_notifications"></label>
       <label>봇 자체 모델 사용<input type="checkbox" id="use-model-service"></label>
+      <label id="bot-model-field">봇 모델<select name="model"></select></label>
+      <p id="bot-model-status" role="status"></p>
       <label id="model-socket-field" hidden>봇 모델 서비스의 Unix 소켓 경로<input name="model_socket" pattern="/.*" placeholder="/path/to/bot.sock"></label>
       <div id="notification-key-settings" hidden>
         <button type="button" id="issue-notification-key">알림 발신 키 발급·교체</button>

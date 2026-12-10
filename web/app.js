@@ -86,6 +86,12 @@ const english = new Map(Object.entries({
   "새 Bot": "New bot",
   "Bot과 작업 창을 삭제할까요? DB에 보존한 원문은 계속 조회할 수 있습니다.": "Delete this bot and its workspaces? Preserved source records remain available in the DB.",
   "기록된 모델 요청이 없습니다.": "No model requests recorded.",
+  "설정": "Settings",
+  "둠 본체 모델": "Doom model",
+  "봇 모델": "Bot model",
+  "자동 선택": "Automatic",
+  "저장했습니다.": "Saved.",
+  "Codex 모델 목록을 불러오지 못했습니다.": "Could not load the Codex model catalog.",
   "Codex 기본 모델": "Codex default model",
   "알림 발신 키 발급·교체": "Issue or rotate notification key",
   "알림 발신 해제": "Revoke notification access",
@@ -388,7 +394,7 @@ async function loadBots(preferred = state.bot?.id) {
   await selectBot(bot);
 }
 
-const mainViews = ["doom", "bots", "tower"];
+const mainViews = ["doom", "bots", "tower", "settings"];
 function addressView() {
   const view = location.hash.slice(1);
   return mainViews.includes(view) ? view : "doom";
@@ -408,6 +414,7 @@ function switchView(view, navigate = true) {
   }
   byId("view-"+view).querySelector("h1").focus();
   if(view==="bots") loadBots().catch(e=>notice(e.message));
+  else if(view==="settings") loadDoomModel();
   else refresh();
 }
 for(const view of mainViews) byId("tab-"+view).addEventListener("click",()=>switchView(view));
@@ -856,7 +863,7 @@ function paintTurns(pane, turns) {
 
 async function refresh() {
   if (state.member) { await refreshMember(); return; }
-  if (!state.token || state.polling || document.hidden) return;
+  if (state.view==="settings" || !state.token || state.polling || document.hidden) return;
   state.polling = true;
   const panes = state.view==="doom" && state.doom ? [[-1,state.doom]] : [...state.panes.entries()].filter(([id]) => id === state.active || !matchMedia("(max-width: 700px)").matches);
   const generation = state.generation;
@@ -878,8 +885,49 @@ async function refresh() {
   }
 }
 
+let editorLoad = 0;
+let settingsLoad = 0;
+function modelOptions(select, options, current, fallback) {
+  select.replaceChildren(new Option(t(fallback), ""));
+  for (const {label, value} of options) select.add(new Option(label, value));
+  if (current && !options.some(item => item.value === current)) select.add(new Option(current, current));
+  select.value = current || "";
+}
+
+async function loadDoomModel() {
+  const load = ++settingsLoad;
+  const form = byId("doom-model-form");
+  const status = byId("doom-model-status");
+  const button = form.querySelector("button");
+  button.disabled = form.elements.model.disabled = true;
+  status.textContent = "";
+  try {
+    const [settings, catalog] = await Promise.all([api("/settings/model"), api("/models")]);
+    if (load !== settingsLoad) return;
+    modelOptions(form.elements.model, catalog.options, settings.model, "Codex 기본 모델");
+    button.disabled = form.elements.model.disabled = false;
+    if (!catalog.codex_available) status.textContent = t("Codex 모델 목록을 불러오지 못했습니다.");
+  } catch (error) {
+    if (load === settingsLoad) status.textContent = error.message;
+  }
+}
+
+byId("doom-model-form").onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    await api("/settings/model", "PUT", {model: form.elements.model.value});
+    byId("doom-model-status").textContent = t("저장했습니다.");
+  } catch (error) {
+    byId("doom-model-status").textContent = error.message;
+  } finally { button.disabled = false; }
+};
+
 function showModelSocket() {
   const enabled = byId("use-model-service").checked;
+  byId("bot-model-field").hidden = byId("bot-model-status").hidden = enabled;
   byId("model-socket-field").hidden = !enabled;
   byId("bot-form").elements.model_socket.required = enabled;
 }
@@ -891,6 +939,16 @@ function openEditor(bot) {
   const form = byId("bot-form");
   form.reset();
   form.dataset.id = bot?.id || "";
+  const load = ++editorLoad;
+  const current = bot?.model || "";
+  const select = form.elements.model;
+  modelOptions(select, [], current, "자동 선택");
+  byId("bot-model-status").textContent = "";
+  api("/models").then(catalog => {
+    if (load !== editorLoad) return;
+    modelOptions(select, catalog.options, select.value, "자동 선택");
+    if (!catalog.codex_available) byId("bot-model-status").textContent = t("Codex 모델 목록을 불러오지 못했습니다.");
+  }).catch(error => { if (load === editorLoad) byId("bot-model-status").textContent = error.message; });
   byId("create-notification-access").hidden = Boolean(bot);
   byId("use-model-service").checked = Boolean(bot?.local_bot);
   form.elements.model_socket.value = bot?.model_socket || "";

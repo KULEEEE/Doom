@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS bots (
   persona TEXT NOT NULL,
   folder TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_models (
+  bot INTEGER PRIMARY KEY REFERENCES bots ON DELETE CASCADE,
+  model TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS local_bot_endpoints (
   bot INTEGER PRIMARY KEY REFERENCES bots ON DELETE CASCADE,
   socket TEXT NOT NULL
@@ -75,4 +79,9 @@ END;
 CREATE TRIGGER IF NOT EXISTS record_dequeued_request AFTER UPDATE OF status ON turns
 WHEN OLD.status='queued' AND NEW.status='running' BEGIN
  INSERT INTO model_requests (id,model,started_at,status) VALUES(NEW.id,NEW.model,NEW.started_at,NEW.status);
+END;
+
+CREATE TRIGGER IF NOT EXISTS record_selected_provider AFTER INSERT ON model_requests
+WHEN NEW.model LIKE '@%/%' BEGIN
+  UPDATE model_requests SET provider=substr(NEW.model,2,instr(NEW.model,'/')-2) WHERE id=NEW.id;
 END;

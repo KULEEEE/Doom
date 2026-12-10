@@ -120,6 +120,7 @@ fn claim(app: &Shared, task: &mut Invocation, prompt: &str, claims: &[PathBuf]) 
         [task.workspace],
         |r| r.get(0),
     )?;
+    if crate::model_settings::external(task.model.as_deref()) { task.thread = None; }
     task.context = turn_context(&tx, task.workspace, task.thread.is_some(), prompt)?;
     // Respect permission changes made while the task was waiting.
     task.writable &= tx.query_row("SELECT EXISTS(SELECT 1 FROM bot_permissions p JOIN workspaces w ON w.bot_id=p.bot WHERE w.id=? AND p.writable=1)",[task.workspace],|r|r.get::<_,bool>(0))?;
@@ -270,6 +271,8 @@ fn launch_with_model<'a>(
     let (bot,role,persona,folder,open,thread):(i64,String,String,String,bool,Option<String>)=tx.query_row(
         "SELECT b.id,role,persona,folder,open,cli_id FROM workspaces w JOIN bots b ON b.id=w.bot_id JOIN sessions s ON s.workspace_id=w.id WHERE w.id=?",
         [workspace],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?.ok_or_else(missing)?;
+    let model = crate::model_settings::selected(&tx, bot)?.or(model);
+    let thread = thread.filter(|_| !crate::model_settings::external(model.as_deref()));
     if crate::local_bot::registered(&tx, bot)? {
         return Err(invalid("둠 메인 채팅에서 보내세요"));
     }
@@ -476,7 +479,7 @@ async fn route_web_turn(
             app.provider.command(),
             &app,
             &classification,
-            None,
+            task.model.as_deref(),
             |delta| {
                 if answer.len() + delta.len() > 4096 {
                     return Err("Routing response too long".into());

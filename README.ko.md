@@ -41,11 +41,25 @@ cargo run -- account-setup
 cargo run
 ```
 
-최초 실행 전 서버를 종료한 상태에서 프로젝트 폴더의 터미널에서 `cargo run -- account-setup`을 실행해 아이디와 12자 이상의 비밀번호를 설정합니다. `DOOM_DATA_DIR`을 사용하는 경우 서버와 같은 값을 지정하세요. 이 명령은 로컬 터미널에서만 실행되며 기존 계정을 덮어쓰지 않습니다. 이후 `cargo run`으로 서버를 시작하고 Mac 브라우저에서 `http://127.0.0.1:4317`을 열어 로그인합니다. 아이폰에서는 기존 Tailscale HTTPS 주소를 사용합니다. 로그아웃하면 현재 세션이 폐기되며 세션은 12시간 후 또는 서버 재시작 시 만료됩니다. 비밀번호는 무작위 salt와 PBKDF2-HMAC-SHA256으로 저장됩니다. 계정 정보는 기존 대화 및 사용량과 별도 테이블에 보관됩니다. Mac에서 Codex CLI를 설치하고 `codex login`에서 ChatGPT 계정으로 로그인합니다. Doom 채팅은 Codex CLI의 stdio app-server에서 응답 조각을 받아 저장하고, Bot은 작업 폴더에서 `codex exec --json`을 실행합니다. 모델은 CLI 기본값을 사용하며 `DOOM_MODEL`로 지정할 수 있습니다. CLI 실행 경로는 `DOOM_CODEX_BIN`으로 지정합니다. 데이터는 `.doom/doom.sqlite3`에 저장됩니다. `DOOM_DATA_DIR`와 `DOOM_PORT`를 지정해 별도 데이터와 포트로 띄울 수 있습니다.
+최초 실행 전 서버를 종료한 상태에서 프로젝트 폴더의 터미널에서 `cargo run -- account-setup`을 실행해 아이디와 12자 이상의 비밀번호를 설정합니다. `DOOM_DATA_DIR`을 사용하는 경우 서버와 같은 값을 지정하세요. 이 명령은 로컬 터미널에서만 실행되며 기존 계정을 덮어쓰지 않습니다. 이후 `cargo run`으로 서버를 시작하고 Mac 브라우저에서 `http://127.0.0.1:4317`을 열어 로그인합니다. 아이폰에서는 기존 Tailscale HTTPS 주소를 사용합니다. 로그아웃하면 현재 세션이 폐기되며 세션은 12시간 후 또는 서버 재시작 시 만료됩니다. 비밀번호는 무작위 salt와 PBKDF2-HMAC-SHA256으로 저장됩니다. 계정 정보는 기존 대화 및 사용량과 별도 테이블에 보관됩니다. Mac에서 Codex CLI를 설치하고 `codex login`에서 ChatGPT 계정으로 로그인합니다. Doom 채팅은 Codex CLI의 stdio app-server에서 응답 조각을 받아 저장하고, Bot은 작업 폴더에서 `codex exec --json`을 실행합니다. 기본 Codex 모델은 `DOOM_MODEL`로 지정할 수 있습니다. CLI 실행 경로는 `DOOM_CODEX_BIN`으로 지정합니다. 데이터는 `.doom/doom.sqlite3`에 저장됩니다. `DOOM_DATA_DIR`와 `DOOM_PORT`를 지정해 별도 데이터와 포트로 띄울 수 있습니다.
 
 첫 로컬 계정과 기존 봇·작업 창·대화·사용량은 관리자입니다. 관리자는 웹 상단의 `계정 관리`에서 일반 계정을 만들고 봇별 체크 상자로 접근을 부여하거나 회수합니다. 일반 계정은 배정된 봇만 보고, 자신의 대화·기억·예약·텍스트 파일과 결과물만 사용합니다. 일반 계정의 봇 작업은 해당 봇 폴더에서 읽기 전용 Codex 실행으로 처리되고 Doom MCP 내부 도구를 연결하지 않습니다. 권한 회수는 다음 폴링과 출력 저장 시점에 적용되고 실행 중인 결과는 `revoked`로 끝납니다. 새 SQLite 테이블만 추가하므로 기존 자료는 관리자 쪽에 그대로 남습니다.
 
 GPT 작업 실행은 브라우저 연결과 독립적입니다. 브라우저가 돌아오면 생성 중이거나 완료된 응답을 다시 읽습니다. 서버 재시작 시 진행 중이었던 응답은 저장된 부분까지 남고 중단 상태로 바뀝니다. Bot의 기본 권한은 읽기 전용입니다. Bot 편집에서 ‘호스트 권한으로 실행’을 켜면 일반 봇 작업은 Doom을 실행한 운영체제 계정의 권한으로 실행합니다. 같은 Bot의 같은 주제를 다시 열면 저장된 Codex 스레드 ID를 사용합니다. 1단계에서 작성한 대화는 저장된 원문을 바탕으로 첫 스레드를 시작합니다. 사용량 화면에는 Doom 턴 수와 CLI가 제공한 토큰 수가 표시됩니다.
+
+## 둠과 봇의 모델 선택
+
+관리자는 **설정 → 둠 본체 모델**에서 둠의 모델을, **Bots → Bot 편집 → 봇 모델**에서 각 봇의 모델을 저장합니다. 다음 요청부터 적용됩니다. 봇의 **자동 선택**은 기존 위임 시 모델 선택을 사용합니다. **봇 자체 모델 사용**을 켠 봇은 지정된 Unix 소켓의 서비스가 모델을 관리합니다.
+
+Codex 모델은 로그인한 CLI의 모델 목록에서 가져옵니다. Claude, Gemini, 로컬 LLM을 추가하려면 둠 서버를 실행할 때 아래 환경변수를 지정합니다. 연결할 서버나 게이트웨이는 스트리밍 Responses API(`POST /responses`)를 지원해야 합니다. 둠의 기억 조회와 봇 위임에는 도구 호출을 지원하는 모델이 필요합니다.
+
+| 제공자 | API 기본 주소 | 모델 ID 목록(쉼표로 구분) | 인증이 필요한 경우 |
+| --- | --- | --- | --- |
+| Claude | `DOOM_CLAUDE_BASE_URL` | `DOOM_CLAUDE_MODELS` | `DOOM_CLAUDE_API_KEY` |
+| Gemini | `DOOM_GEMINI_BASE_URL` | `DOOM_GEMINI_MODELS` | `DOOM_GEMINI_API_KEY` |
+| 로컬 LLM | `DOOM_LOCAL_BASE_URL` | `DOOM_LOCAL_MODELS` | `DOOM_LOCAL_API_KEY` |
+
+예를 들어 로컬 서버가 `http://127.0.0.1:8080/v1/responses`에서 요청을 받고 모델 ID가 `my-model`이면 `DOOM_LOCAL_BASE_URL=http://127.0.0.1:8080/v1 DOOM_LOCAL_MODELS=my-model cargo run`으로 시작합니다. Claude와 Gemini는 각 서비스의 기본 API를 Responses 형식으로 연결하는 게이트웨이 주소와 그 게이트웨이에서 사용하는 모델 ID를 지정합니다.
 
 ## 채팅 입력과 관제탑
 

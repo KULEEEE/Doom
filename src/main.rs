@@ -7,6 +7,7 @@ mod mac_control;
 mod mcp;
 mod media;
 mod model;
+mod model_settings;
 mod notifications;
 mod orchestration;
 mod store;
@@ -159,6 +160,8 @@ fn router(app: Shared) -> Router {
         .merge(accounts::routes())
         .merge(notifications::routes())
         .route("/doom-profile", get(doom_profile).put(update_doom_profile).layer(DefaultBodyLimit::max(180 * 1024)))
+        .route("/settings/model", get(model_settings::settings).put(model_settings::update))
+        .route("/models", get(model_settings::catalog))
         .route("/bots", get(bots).post(create_bot))
         .route("/bots/{id}", put(update_bot).delete(delete_bot))
         .route(
@@ -511,12 +514,16 @@ struct Bot {
     persona: String,
     folder: String,
     writable: Option<bool>,
+    model: Option<String>,
     model_socket: Option<String>,
     allow_notifications: Option<bool>,
 }
 
 impl Bot {
     fn configure_model(&self, db: &Connection, id: i64) -> Result<(), Error> {
+        if let Some(model) = &self.model {
+            model_settings::save(db, id, model)?;
+        }
         if let Some(socket) = &self.model_socket {
             let socket = socket.trim();
             if socket.is_empty() {
@@ -550,10 +557,10 @@ impl Bot {
 
 async fn bots(State(app): State<Shared>) -> Api {
     let db = app.db()?;
-    collect(&db, "SELECT id,name,role,persona,folder,coalesce((SELECT writable FROM bot_permissions WHERE bot=bots.id),0),(SELECT socket FROM local_bot_endpoints WHERE bot=bots.id) FROM bots WHERE id>0 ORDER BY id", [], |row| {
+    collect(&db, "SELECT id,name,role,persona,folder,coalesce((SELECT writable FROM bot_permissions WHERE bot=bots.id),0),(SELECT socket FROM local_bot_endpoints WHERE bot=bots.id),(SELECT model FROM bot_models WHERE bot=bots.id) FROM bots WHERE id>0 ORDER BY id", [], |row| {
         Ok(json!({"id":row.get::<_,i64>(0)?, "name":row.get::<_,String>(1)?,
                   "role":row.get::<_,String>(2)?, "persona":row.get::<_,String>(3)?,
-                  "folder":row.get::<_,String>(4)?,"writable":row.get::<_,bool>(5)?,"local_bot":row.get::<_,Option<String>>(6)?.is_some(),"model_socket":row.get::<_,Option<String>>(6)?}))
+                  "folder":row.get::<_,String>(4)?,"writable":row.get::<_,bool>(5)?,"local_bot":row.get::<_,Option<String>>(6)?.is_some(),"model":row.get::<_,Option<String>>(7)?,"model_socket":row.get::<_,Option<String>>(6)?}))
     })
 }
 
@@ -793,10 +800,12 @@ async fn create_turn(
     if input.target_bot.is_some() {
         return Err(invalid("로컬 봇을 이 요청에 사용할 수 없습니다"));
     }
-    app.provider
-        .check_login()
+    let configured = app.db()?.query_row("SELECT model FROM bot_models JOIN workspaces ON bot=bot_id WHERE workspaces.id=?", [id], |row| row.get::<_,String>(0)).optional()?;
+    if !model_settings::external(configured.as_deref()) {
+        app.provider.check_login()
         .await
         .map_err(|message| Error(StatusCode::SERVICE_UNAVAILABLE, message))?;
+    }
     if id != -1 && !input.attachments.is_empty() {
         return Err(invalid("Attach files in Doom chat"));
     }

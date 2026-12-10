@@ -198,7 +198,7 @@ fn start(
         context,
         folder,
         thread: None,
-        model: None,
+        model: crate::model_settings::selected(db, bot)?,
         writable: false,
         scheduled: false,
         capability: None,

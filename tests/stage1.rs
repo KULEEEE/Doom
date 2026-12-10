@@ -167,7 +167,9 @@ async fn stage1_http_and_restart() {
         .await
         .unwrap();
     let bot_path = format!("/api/bots/{}", created["id"].as_i64().unwrap());
+    server.request(Method::PUT, "/api/settings/model", Some(json!({"model":"doom-fixture"})), StatusCode::OK).await;
     bot["role"] = json!("수정됨");
+    bot["model"] = json!("bot-fixture");
     server
         .request(Method::PUT, &bot_path, Some(bot), StatusCode::OK)
         .await;
@@ -271,6 +273,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"cached_input_tokens":
         .json()
         .await
         .unwrap();
+    assert_eq!(usage[0]["model"], "bot-fixture");
     assert_eq!(usage[0]["requests"], 1);
     assert_eq!(usage[0]["input"], 20);
     assert_eq!(usage[0]["output"], 7);
@@ -295,6 +298,10 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"cached_input_tokens":
         .await
         .unwrap();
     assert_eq!(bots[0]["role"], json!("수정됨"));
+    assert_eq!(bots[0]["model"], "bot-fixture");
+    let settings: Value = server.request(Method::GET, "/api/settings/model", None, StatusCode::OK)
+        .await.json().await.unwrap();
+    assert_eq!(settings["model"], "doom-fixture");
     let restored: Vec<Value> = server
         .request(Method::GET, &workspaces, None, StatusCode::OK)
         .await

@@ -81,13 +81,12 @@ pub async fn chat(
     model: Option<&str>,
     mut append: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<Value, String> {
+    let (provider, model) = crate::model_settings::configure(&mut command, model)?;
     let routing_only = task.workspace == -1 && task.capability.is_none();
     if task.capability.is_none() {
         command.args([
             "app-server",
             "--stdio",
-            "-c",
-            "model_provider=\"openai\"",
             "-c",
             if routing_only {
                 "features.shell_tool=false"
@@ -108,13 +107,13 @@ pub async fn chat(
     } else {
         let executable = std::env::current_exe().map_err(|_| "Doom executable unavailable")?;
         let token = task.capability.as_ref().ok_or("Missing tool capability")?;
-        command.args(["app-server","--stdio","-c","model_provider=\"openai\"","-c",if task.owner_mac || task.workspace > 0 { "features.shell_tool=true" } else { "features.shell_tool=false" },"-c"])
+        command.args(["app-server","--stdio","-c",if task.owner_mac || task.workspace > 0 { "features.shell_tool=true" } else { "features.shell_tool=false" },"-c"])
         .arg(format!("mcp_servers={{doom={{command={},required=true,default_tools_approval_mode=\"approve\",args=[\"mcp\"],env_vars=[\"DOOM_TOOL_ORIGIN\",\"DOOM_TOOL_TOKEN\",\"DOOM_MAC_TOOLS\",\"DOOM_NOTIFY_ONLY\"]}}}}",json!(executable)))
         .env("DOOM_TOOL_ORIGIN",&app.local_origin).env("DOOM_TOOL_TOKEN",token);
         command.env("DOOM_NOTIFY_ONLY", if task.workspace > 0 { "1" } else { "0" });
         if task.owner_mac || task.workspace > 0 {
             command.args(["-c", "features.multi_agent=false",
-                      "-c", r#"shell_environment_policy.exclude=["DOOM_TOOL_TOKEN","DOOM_TOOL_ORIGIN","DOOM_MAC_TOOLS"]"#]);
+                      "-c", r#"shell_environment_policy.exclude=["DOOM_TOOL_TOKEN","DOOM_TOOL_ORIGIN","DOOM_MAC_TOOLS","DOOM_PROVIDER_KEY"]"#]);
         }
         command.env("DOOM_MAC_TOOLS", if cfg!(target_os = "macos") && task.owner_mac { "1" } else { "0" });
     }
@@ -184,7 +183,7 @@ pub async fn chat(
                 let cwd =
                     std::fs::canonicalize(&task.folder).map_err(|_| "Missing Doom directory")?;
                 let sandbox = task.sandbox();
-                send(&mut stdin,json!({"id":2,"method":"thread/start","params":{"cwd":cwd,"developerInstructions":task.instructions,"ephemeral":true,"sandbox":sandbox,"approvalPolicy":"never","modelProvider":"openai","model":model}})).await?;
+                send(&mut stdin,json!({"id":2,"method":"thread/start","params":{"cwd":cwd,"developerInstructions":task.instructions,"ephemeral":true,"sandbox":sandbox,"approvalPolicy":"never","modelProvider":provider,"model":model}})).await?;
             }
             (None, Some(2)) => {
                 let thread = msg["result"]["thread"]["id"]

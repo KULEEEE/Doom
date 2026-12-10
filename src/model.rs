@@ -36,6 +36,10 @@ impl Codex {
             .env_remove("DOOM_TOOL_TOKEN")
             .env_remove("DOOM_TOOL_ORIGIN")
             .env_remove("DOOM_NOTIFY_ONLY")
+            .env_remove("DOOM_CLAUDE_API_KEY")
+            .env_remove("DOOM_GEMINI_API_KEY")
+            .env_remove("DOOM_LOCAL_API_KEY")
+            .env_remove("DOOM_PROVIDER_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove("CODEX_API_KEY")
             .args(["-c", "forced_login_method=\"chatgpt\""]);
@@ -82,6 +86,10 @@ impl Codex {
         task: &Invocation,
         mut append: impl FnMut(&str) -> Result<(), String>,
     ) -> Result<Value, String> {
+        let selection = task.model.as_deref().or(self.model.as_deref());
+        if !task.scheduled && ((task.workspace == -1 && task.capability.is_some()) || !task.visual_input.is_empty()) {
+            return crate::live::chat(self.command(), app, task, selection, append).await;
+        }
         let mut command = self.command();
         command
             .args([
@@ -89,26 +97,21 @@ impl Codex {
                 "--json",
                 "--skip-git-repo-check",
                 "--ignore-user-config",
-                "-c",
-                "model_provider=\"openai\"",
                 "--sandbox",
                 task.sandbox(),
                 "--cd",
             ])
             .arg(&task.folder);
-        if let Some(model) = task.model.as_deref().or(self.model.as_deref()) {
+        let (_, model) = crate::model_settings::configure(&mut command, selection)?;
+        if let Some(model) = model {
             command.arg("--model").arg(model);
-        }
-        if !task.scheduled && ((task.workspace == -1 && task.capability.is_some()) || !task.visual_input.is_empty()) {
-            return crate::live::chat(self.command(), app, task, task.model.as_deref().or(self.model.as_deref()), append)
-                .await;
         }
         if task.workspace > 0 {
             if let Some(token) = &task.capability {
                 let exe = env::current_exe().map_err(|_| "Doom executable unavailable")?;
                 command.arg("-c").arg(format!(
                     "mcp_servers={{doom={{command={},args=[\"mcp\"],required=true,default_tools_approval_mode=\"approve\",enabled_tools=[\"publish_notification\"],env_vars=[\"DOOM_TOOL_ORIGIN\",\"DOOM_TOOL_TOKEN\",\"DOOM_NOTIFY_ONLY\"]}}}}", json!(exe)
-                )).args(["-c", r#"shell_environment_policy.exclude=["DOOM_TOOL_ORIGIN","DOOM_TOOL_TOKEN","DOOM_NOTIFY_ONLY"]"#])
+                )).args(["-c", r#"shell_environment_policy.exclude=["DOOM_TOOL_ORIGIN","DOOM_TOOL_TOKEN","DOOM_NOTIFY_ONLY","DOOM_PROVIDER_KEY"]"#])
                     .env("DOOM_NOTIFY_ONLY","1").env("DOOM_TOOL_ORIGIN",&app.local_origin).env("DOOM_TOOL_TOKEN",token);
             }
         }
@@ -173,7 +176,7 @@ impl Codex {
                             .map_err(|_| "Database unavailable")?
                             .execute(
                                 "UPDATE sessions SET cli_id=? WHERE workspace_id=?",
-                                params![thread, task.workspace],
+                                params![(!crate::model_settings::external(task.model.as_deref())).then_some(thread), task.workspace],
                             )
                             .map_err(|_| "Cannot save Codex session")?;
                     }
