@@ -168,6 +168,12 @@ function closeHeaderMenu(restoreFocus = false) {
   headerMenu.removeAttribute("aria-label");
   if (wasOpen && restoreFocus) headerMenuToggle.focus();
 }
+// A persistent desktop menu must release the mobile drawer's keyboard trap.
+matchMedia("(min-width: 64rem)").addEventListener("change", () => {
+  const focusedInMenu = headerMenu.contains(document.activeElement);
+  closeHeaderMenu();
+  if (focusedInMenu && !headerMenu.getClientRects().length) headerMenuToggle.focus();
+});
 headerMenuToggle.addEventListener("click", () => {
   if (headerMenuToggle.getAttribute("aria-expanded") === "true") {
     closeHeaderMenu(true);
