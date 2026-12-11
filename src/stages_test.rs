@@ -531,6 +531,7 @@ async fn recall_tracks_model_retrieval_without_changing_originals() {
             .unwrap(),
         "Decision: use SQLite"
     );
+    db.execute("INSERT INTO turns(id,workspace_id,prompt,model,status) VALUES(44,-1,'follow up','test','running')", []).unwrap();
     drop(db);
     orchestration::dispatch(
         &f.app,
@@ -540,18 +541,35 @@ async fn recall_tracks_model_retrieval_without_changing_originals() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        f.app
-            .db()
-            .unwrap()
-            .query_row(
-                "SELECT count(*) FROM recall_usage WHERE kind='source' AND item='1'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        1
-    );
+    let db = f.app.db().unwrap();
+    let uses = || db.query_row("SELECT uses FROM source_stats WHERE id=1", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(uses(), 0);
+    let context = [json!({"id":1,"assistant":"answer"})];
+    store::record_recall(&db, Some(44), &context).unwrap();
+    db.execute("UPDATE turns SET status='completed',output='see #10' WHERE id=44", []).unwrap();
+    assert_eq!(uses(), 0);
+    for (id, status, expected) in [(45,"failed",0),(46,"completed",1)] {
+        db.execute("INSERT INTO turns(id,workspace_id,prompt,model,status) VALUES(?,-1,'follow up','test','running')", [id]).unwrap();
+        store::record_recall(&db, Some(id), &context).unwrap();
+        db.execute("UPDATE turns SET status=?,output='see #1 and #1' WHERE id=?", params![status,id]).unwrap();
+        assert_eq!(uses(), expected);
+    }
+}
+
+#[tokio::test]
+async fn generic_followup_keeps_attachment_without_recalling_unrelated_original() {
+    let f = Fixture::new();
+    let db = f.app.db().unwrap();
+    db.execute("INSERT INTO turns(id,workspace_id,prompt,output,model,status) VALUES(40,1,'휘닉스 파크 이거 두개 이따 내가 말하면','티켓','test','running')", []).unwrap();
+    db.execute("UPDATE turns SET status='completed' WHERE id=40", []).unwrap();
+    let attachment = json!({"attachment":"청약 공고"});
+    for prompt in ["이거 좀 더 자세히 검색해서 알아버ㅏ 내가 넣을난한가", "이거 내가"] {
+        let (_, context) = store::doom_context_with_attachment(&db, prompt, "", &attachment).unwrap();
+        assert!(context.contains(&attachment));
+        assert!(!json!(context).to_string().contains("휘닉스"));
+    }
+    let (_, context) = store::doom_context(&db, "휘닉스 파크", "").unwrap();
+    assert!(json!(context).to_string().contains("티켓"));
 }
 
 #[tokio::test]
@@ -871,9 +889,8 @@ fn source_retention_boundaries_recovery_and_restart() {
     assert_eq!(snapshot["original_nodes"][0]["score"],0.10);
     store::sweep_sources(&db).unwrap();
     assert_eq!(count("SELECT count(*) FROM evidence"),2);
-    let context=[json!({"id":2,"assistant":"answer"})];
-    store::record_recall(&db,None,&context).unwrap();
-    store::record_recall(&db,None,&context).unwrap();
+    store::record_source_open(&db,2).unwrap();
+    store::record_source_open(&db,2).unwrap();
     assert_eq!(count("SELECT uses FROM source_stats WHERE id=2"),1);
     db.execute_batch("UPDATE source_clock SET turns=4000;
         INSERT INTO turns(id,workspace_id,prompt,model) VALUES(3,1,'active','test');").unwrap();

@@ -318,7 +318,7 @@ fn launch_with_model<'a>(
         ));
     }
     if workspace == -1 {
-        instructions.push_str("\nYou are Doom. Use doom MCP tools to list bots, delegate matching tasks, check results and report progress. Search prior decisions and cite source IDs. Original links give the recorded direction and evidence ID. Use a linked result to check the outcome of earlier work. If the available original records give no reason, say so; distinguish incomplete or truncated evidence from a complete record. When preserving a decision, look for related memories. When an original exchange establishes a supersession, exception or dependency, use link with both memory keys and that source ID. Set until for time-limited decisions. For a schedule use local time.");
+        instructions.push_str("\nYou are Doom. Use doom MCP tools to list bots, delegate matching tasks, check results and report progress. Search prior decisions and cite the sources supporting your answer using # followed by the source ID. Original links give the recorded direction and evidence ID. Use a linked result to check the outcome of earlier work. If the available original records give no reason, say so; distinguish incomplete or truncated evidence from a complete record. When preserving a decision, look for related memories. When an original exchange establishes a supersession, exception or dependency, use link with both memory keys and that source ID. Set until for time-limited decisions. For a schedule use local time.");
     }
     if automatic_routing {
         instructions.push_str("\nDoom has already checked routing for this request. Handle it directly without assigning another worker.");
@@ -808,6 +808,8 @@ pub(crate) async fn dispatch(
             let result=store::search(&db,v)?;
             if parent.is_some() {
                 let mut recalled=Vec::new();
+                for original in result["originals"].as_array().into_iter().flatten() { recalled.push(json!({"original":original})); }
+                for edge in result["original_links"].as_array().into_iter().flatten() { recalled.push(json!({"original_link":edge})); }
                 for memory in result["memory"].as_array().into_iter().flatten() { recalled.push(json!({"memory":memory})); }
                 for relation in result["related"].as_array().into_iter().flatten() { recalled.push(json!({"memory":relation["memory"]})); }
                 store::record_recall(&db,parent,&[json!({"recalled":recalled})])?;
@@ -823,7 +825,11 @@ pub(crate) async fn dispatch(
             let id=integer(v,"id")?;
             let result=store::rows(&db,"SELECT json_object('id',id,'prompt',prompt,'output',output,'topic',topic,'time',recorded) FROM evidence WHERE id=?",[id])?;
             if !result.is_empty() {
-                store::record_recall(&db,parent,&[json!({"recalled":[{"original":{"source":id}}]})])?;
+                if parent.is_none() {
+                    store::record_source_open(&db,id)?;
+                } else {
+                    store::record_recall(&db,parent,&[json!({"recalled":[{"original":{"source":id}}]})])?;
+                }
             }
             Ok(json!(result))
         },

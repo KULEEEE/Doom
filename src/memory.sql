@@ -160,7 +160,14 @@ CREATE TABLE IF NOT EXISTS active_source_reads (
  turn INTEGER REFERENCES turns ON DELETE CASCADE, source INTEGER REFERENCES evidence ON DELETE CASCADE,
  PRIMARY KEY(turn,source)
 );
-CREATE TRIGGER IF NOT EXISTS finish_source_reads AFTER UPDATE OF status ON turns
+DROP TRIGGER IF EXISTS finish_source_reads;
+CREATE TRIGGER finish_source_reads AFTER UPDATE OF status ON turns
 WHEN NEW.status NOT IN ('running','queued') BEGIN
+ -- Count a delivered source once if its exact #ID occurs in the completed answer.
+ UPDATE source_stats SET uses=uses+1, accessed=unixepoch()
+ WHERE NEW.status='completed' AND id IN (
+   SELECT source FROM active_source_reads WHERE turn=NEW.id
+   AND (NEW.output || ' ') GLOB ('*#' || source || '[^0-9]*')
+ );
  DELETE FROM active_source_reads WHERE turn=NEW.id;
 END;

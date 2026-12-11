@@ -392,32 +392,39 @@ function renderOriginalGraph(parent, originals, relations) {
   searchInput.addEventListener("compositionstart", () => { composing = true; ++searchVersion; clearTimeout(searchTimer); });
   searchInput.addEventListener("compositionend", () => { composing = false; search(); });
 
-  async function select(key) {
+  function select(key) {
     if (!records.has(key)) return;
     selected = key;
     updateHighlight();
     const request = ++sourceRequest;
-    source.replaceChildren(element("p", dbLabel("원문 불러오는 중", "Loading source")));
-    try {
-      const [record] = await operation("source", {id: key});
-      if (request !== sourceRequest) return;
-      if (!record) {
-        source.replaceChildren(element("p", dbLabel("원문을 찾을 수 없습니다.", "Source unavailable.")));
-        return;
+    const stats = records.get(key).retention;
+    const summary = stats ? [
+      element("strong", dbLabel("그래프 조회 시점 점수", "Score at graph load") + " " + stats.score.toFixed(5) + " · " + retentionStatus(stats.score)),
+      element("p", dbLabel("마지막 사용 또는 생성 후 일수", "Days since use or creation") + " " + stats.days.toFixed(1)
+        + " · " + dbLabel("사용 횟수", "Uses") + " " + stats.uses + "/" + stats.peak
+        + " · " + dbLabel("차수", "Degree") + " " + stats.degree
+        + " · " + dbLabel("생성 후 턴", "Turns since creation") + " " + stats.age)
+    ] : [];
+    const body = element("section");
+    const open = button(dbLabel("원문 열기", "Open source") + " #" + key, async () => {
+      open.disabled = true;
+      body.replaceChildren(element("p", dbLabel("원문 불러오는 중", "Loading source")));
+      try {
+        const [record] = await operation("source", {id: key});
+        if (request !== sourceRequest) return;
+        if (record) {
+          body.replaceChildren(element("h4", dbLabel("질문", "Question")), element("p", record.prompt),
+            element("h4", dbLabel("답변", "Answer")), element("pre", record.output));
+        } else {
+          body.replaceChildren(element("p", dbLabel("원문을 찾을 수 없습니다.", "Source unavailable.")));
+          open.disabled = false;
+        }
+      } catch (error) {
+        body.replaceChildren(element("p", t(error.message)));
+        open.disabled = false;
       }
-      const stats = records.get(key).retention;
-      const summary = stats ? [
-        element("strong", dbLabel("그래프 조회 시점 점수", "Score at graph load") + " " + stats.score.toFixed(5) + " · " + retentionStatus(stats.score)),
-        element("p", dbLabel("마지막 사용 또는 생성 후 일수", "Days since use or creation") + " " + stats.days.toFixed(1)
-          + " · " + dbLabel("사용 횟수", "Uses") + " " + stats.uses + "/" + stats.peak
-          + " · " + dbLabel("차수", "Degree") + " " + stats.degree
-          + " · " + dbLabel("생성 후 턴", "Turns since creation") + " " + stats.age)
-      ] : [];
-      source.replaceChildren(...summary, element("h4", dbLabel("질문", "Question")), element("p", record.prompt),
-        element("h4", dbLabel("답변", "Answer")), element("pre", record.output));
-    } catch (error) {
-      if (request === sourceRequest) source.replaceChildren(element("p", t(error.message)));
-    }
+    });
+    source.replaceChildren(...summary, open, body);
   }
 
   const defs = graphSvg("defs", {});

@@ -69,18 +69,27 @@ fn doom_context_impl(
     if instructions.len() + json!(context).to_string().len() > CONTEXT_BYTES {
         return Err(invalid("Mandatory context exceeds the context budget"));
     }
-    let mut query = prompt.to_lowercase();
-    if query.split_whitespace().count() <= 4 {
-        if let Some(last) = recent.last() {
-            query.push(' ');
-            query.push_str(&last["user"].as_str().unwrap_or("").to_lowercase());
+    // Deictic follow-ups already have the recent turns and current attachment.
+    // Only topic-bearing terms should seed a search outside that context.
+    let query = prompt.to_lowercase();
+    let mut words = Vec::new();
+    for word in query.split(|c: char| !c.is_alphanumeric()) {
+        if word.chars().count() < 2 || matches!(word,
+            "이거" | "이건" | "이걸" | "이게" | "이거는" | "이거랑" | "이것" |
+            "그거" | "그건" | "그걸" | "그게" | "그거는" | "그것" | "저거" |
+            "내가" | "제가" | "나는" | "저는" | "니가" | "너가" | "우리" |
+            "좀더" | "한번" | "다시" | "자세히" | "관련한" | "이런" | "그런" |
+            "검색해서" | "알아봐" | "찾아봐" | "알려줘" | "해줘" | "해봐" |
+            "the" | "this" | "that" | "please" | "and" | "for" | "you")
+            || words.contains(&word)
+        {
+            continue;
+        }
+        words.push(word);
+        if words.len() == 32 {
+            break;
         }
     }
-    let words: Vec<&str> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() >= 2)
-        .take(32)
-        .collect();
     let relevance = |text: &str| -> usize {
         let text = text.to_lowercase();
         words.iter().filter(|word| text.contains(**word)).count()
@@ -116,7 +125,7 @@ fn doom_context_impl(
         ));
     }
     if !words.is_empty() {
-        let originals = original_matches(db, prompt, 100, false)?;
+        let originals = original_matches(db, &words.join(" "), 100, false)?;
         for item in originals {
             if recent.iter().any(|r| r["id"] == item["source"]) {
                 continue;
@@ -126,9 +135,11 @@ fn doom_context_impl(
                 item["prompt"].as_str().unwrap_or(""),
                 item["output"].as_str().unwrap_or("")
             ));
-            let score = score.max(1);
+            if score == 0 {
+                continue;
+            }
             let id = item["source"].to_string();
-            let last: i64 = db.query_row("SELECT coalesce((SELECT recalled_at FROM recall_usage WHERE kind='source' AND item=?),0)",[id],|r|r.get(0))?;
+            let last: i64 = db.query_row("SELECT coalesce(accessed,0) FROM source_stats WHERE id=?",[id],|r|r.get(0))?;
             let neighbors = original_neighbors(db, item["source"].as_i64().unwrap())?;
             candidates.push((
                 score,
@@ -240,17 +251,19 @@ pub fn record_recall(db: &Connection, turn: Option<i64>, context: &[Value]) -> R
     let tx = db.unchecked_transaction()?;
     for (kind, key) in used {
         if kind == "source" {
-            let count_use = match turn {
-                Some(turn) => tx.execute("INSERT OR IGNORE INTO active_source_reads SELECT t.id,e.id FROM turns t,evidence e WHERE t.id=? AND t.status='running' AND e.id=?",params![turn,key])? > 0,
-                None => true,
-            };
-            if count_use {
-                tx.execute("UPDATE source_stats SET uses=uses+1, accessed=unixepoch() WHERE id=?1 AND (?2 OR accessed IS NULL OR accessed<=unixepoch()-60)",params![key,turn.is_some()])?;
+            if let Some(turn) = turn {
+                tx.execute("INSERT OR IGNORE INTO active_source_reads SELECT t.id,e.id FROM turns t,evidence e WHERE t.id=? AND t.status='running' AND e.id=?",params![turn,key])?;
             }
+            continue;
         }
         tx.execute("INSERT INTO recall_usage(kind,item,recalled_at) VALUES(?,?,unixepoch()) ON CONFLICT(kind,item) DO UPDATE SET recalled_at=excluded.recalled_at",params![kind,key])?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+pub fn record_source_open(db: &Connection, id: i64) -> Result<(), Error> {
+    db.execute("UPDATE source_stats SET uses=uses+1, accessed=unixepoch() WHERE id=? AND (accessed IS NULL OR accessed<=unixepoch()-60)", [id])?;
     Ok(())
 }
 
