@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use std::os::unix::fs::DirBuilderExt;
 
 #[cfg(target_os = "macos")]
-mod display {
+pub(crate) mod display {
     use std::ffi::c_void;
     type Event = *mut c_void;
 
@@ -34,6 +34,8 @@ mod display {
         fn CGEventCreateMouseEvent(source: Event, kind: u32, point: Point, button: u32) -> Event;
         fn CGEventCreateKeyboardEvent(source: Event, key: u16, down: bool) -> Event;
         fn CGEventKeyboardSetUnicodeString(event: Event, len: usize, text: *const u16);
+        fn CGEventCreateScrollWheelEvent(source: Event, units: u32, count: u32, lines: i32, ...) -> Event;
+        fn CGEventSetFlags(event: Event, flags: u64);
         fn CGEventPost(tap: u32, event: Event);
     }
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -74,6 +76,29 @@ mod display {
         }
     }
 
+    pub fn press_key(key: u16, flags: u64) -> bool {
+        unsafe {
+            let down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), key, true);
+            let up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), key, false);
+            for event in [down, up] {
+                if !event.is_null() {
+                    CGEventSetFlags(event, flags);
+                }
+            }
+            post_pair(down, up)
+        }
+    }
+
+    pub fn scroll(lines: i32) -> bool {
+        unsafe {
+            let event = CGEventCreateScrollWheelEvent(std::ptr::null_mut(), 1, 1, lines);
+            if event.is_null() { return false; }
+            CGEventPost(0, event);
+            CFRelease(event);
+            true
+        }
+    }
+
     pub fn type_text(text: &str) -> bool {
         for ch in text.chars() {
             let mut buf = [0; 2];
@@ -103,7 +128,7 @@ async fn screen() -> Result<Value, Error> {
             "Screen Recording permission required",
         ));
     }
-    let dir = std::env::temp_dir().join(format!("doom-display-{}", Uuid::new_v4()));
+    let dir = dated_artifact_dir("scratch")?.join(format!("display-{}", Uuid::new_v4()));
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&dir)
@@ -186,4 +211,60 @@ pub async fn call(input: &Value) -> Result<Value, Error> {
 #[cfg(not(target_os = "macos"))]
 pub async fn call(_: &Value) -> Result<Value, Error> {
     Err(missing())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn input() -> StatusCode { StatusCode::NOT_FOUND }
+
+#[cfg(target_os = "macos")]
+pub async fn input(Json(data): Json<Value>) -> Api {
+    if !display::can_capture() || !display::can_post() {
+        return Err(Error(StatusCode::FORBIDDEN, "Accessibility permission required"));
+    }
+    let sent = match data["action"].as_str() {
+        Some("click") => {
+            let size = display::bounds();
+            let coordinate = |key: &str| data[key].as_f64().filter(|v| (0.0..1.0).contains(v))
+                .ok_or_else(|| invalid("Invalid coordinates"));
+            display::click(display::Point { x: coordinate("x")? * size.width, y: coordinate("y")? * size.height })
+        }
+        Some("scroll") => display::scroll(data["lines"].as_i64().filter(|v| (-12..=12).contains(v))
+            .ok_or_else(|| invalid("Invalid scroll"))? as i32),
+        Some("text") => {
+            let text = data["text"].as_str().filter(|v| v.len() <= 1024 && !v.chars().any(char::is_control))
+                .ok_or_else(|| invalid("Invalid text"))?;
+            display::type_text(text)
+        }
+        Some("enter") => display::press_key(36, 0),
+        Some("backspace") => display::press_key(51, 0),
+        Some("shortcut") => {
+            const COMMAND: u64 = 1 << 20;
+            const CONTROL: u64 = 1 << 18;
+            let (key, flags) = match data["shortcut"].as_str() {
+                Some("app-switch") => (48, COMMAND),
+                Some("window-switch") => (50, COMMAND),
+                Some("select-all") => (0, COMMAND),
+                Some("mission-control") => (126, CONTROL),
+                Some("previous-space") => (123, CONTROL),
+                Some("next-space") => (124, CONTROL),
+                _ => return Err(invalid("Invalid shortcut")),
+            };
+            display::press_key(key, flags)
+        }
+        _ => return Err(invalid("Invalid input")),
+    };
+    if !sent { return Err(invalid("Input failed")); }
+    Ok(Json(json!({"posted":true})))
+}
+
+pub async fn locked() -> Json<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut probe = tokio::process::Command::new("/usr/sbin/ioreg");
+        probe.kill_on_drop(true).args(["-n", "Root", "-d1"]);
+        if let Ok(Ok(result)) = tokio::time::timeout(std::time::Duration::from_secs(2), probe.output()).await {
+            return Json(String::from_utf8_lossy(&result.stdout).contains(r#""CGSSessionScreenIsLocked"=Yes"#));
+        }
+    }
+    Json(false)
 }

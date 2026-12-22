@@ -100,9 +100,46 @@ async function prepareFile(file) {
   }
 }
 
-async function downloadFile(file) {
+customElements.define("doom-image", class extends HTMLElement {
+  disconnectedCallback() {
+    queueMicrotask(() => {
+      if (!this.isConnected && this.imageUrl) URL.revokeObjectURL(this.imageUrl);
+    });
+  }
+});
+
+function generatedImage(file) {
+  const figure = element("doom-image", "", "generated-image");
+  figure.dataset.generatedImage = String(file.id);
+  figure.lang = language;
+  const image = element("img");
+  image.alt = language === "en" ? "Generated image" : "생성한 이미지";
+  const path = "/api/generated-images/" + file.id;
+  const name = "doom-" + file.id + "." + file.mime.split("/")[1];
+  const download = button(language === "en" ? "Download original" : "원본 다운로드",
+    () => downloadFile({name}, path));
+  const status = element("small", language === "en" ? "Loading preview…" : "미리보기 불러오는 중…");
+  image.hidden = true;
+  image.onload = () => { image.hidden = false; status.remove(); };
+  image.onerror = () => { status.textContent = t("파일을 읽지 못했습니다."); };
+  figure.append(status, image, download);
+  fetch(path + "/preview", {headers: {Authorization: "Bearer " + state.token}})
+    .then(response => {
+      if (!response.ok) throw new Error();
+      return response.blob();
+    })
+    .then(blob => {
+      if (!figure.isConnected) return;
+      figure.imageUrl = URL.createObjectURL(blob);
+      image.src = figure.imageUrl;
+    })
+    .catch(() => { status.textContent = t("파일을 읽지 못했습니다."); });
+  return figure;
+}
+
+async function downloadFile(file, path = "/api/attachments/" + file.id) {
   try {
-    const result=await fetch("/api/attachments/"+file.id,{headers:{Authorization:"Bearer "+state.token}});
+    const result=await fetch(path,{headers:{Authorization:"Bearer "+state.token}});
     if (!result.ok) throw new Error(t("파일을 읽지 못했습니다."));
     const url=URL.createObjectURL(await result.blob());
     const a=document.createElement("a");

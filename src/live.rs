@@ -108,8 +108,9 @@ pub async fn chat(
         let executable = std::env::current_exe().map_err(|_| "Doom executable unavailable")?;
         let token = task.capability.as_ref().ok_or("Missing tool capability")?;
         command.args(["app-server","--stdio","-c",if task.owner_mac || task.workspace > 0 { "features.shell_tool=true" } else { "features.shell_tool=false" },"-c"])
-        .arg(format!("mcp_servers={{doom={{command={},required=true,default_tools_approval_mode=\"approve\",args=[\"mcp\"],env_vars=[\"DOOM_TOOL_ORIGIN\",\"DOOM_TOOL_TOKEN\",\"DOOM_MAC_TOOLS\",\"DOOM_NOTIFY_ONLY\"]}}}}",json!(executable)))
+        .arg(format!("mcp_servers={{doom={{command={},required=true,default_tools_approval_mode=\"approve\",args=[\"mcp\"],env_vars=[\"DOOM_TOOL_ORIGIN\",\"DOOM_TOOL_TOKEN\",\"DOOM_MAC_TOOLS\",\"DOOM_NOTIFY_ONLY\",\"DOOM_REGISTER_BOT\"]}}}}",json!(executable)))
         .env("DOOM_TOOL_ORIGIN",&app.local_origin).env("DOOM_TOOL_TOKEN",token);
+        command.env("DOOM_REGISTER_BOT", if task.owner_mac { "1" } else { "0" });
         command.env("DOOM_NOTIFY_ONLY", if task.workspace > 0 { "1" } else { "0" });
         if task.owner_mac || task.workspace > 0 {
             command.args(["-c", "features.multi_agent=false",
@@ -128,6 +129,10 @@ pub async fn chat(
     let mut lines = BufReader::new(child.stdout.take().ok_or("Missing RPC output")?).lines();
     send(&mut stdin,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"doom","version":env!("CARGO_PKG_VERSION")},"capabilities":{}}})).await?;
     let mut usage = Value::Null;
+    let show_images = !routing_only && task.workspace == -1 && !task.scheduled;
+    let mut image_dir = None;
+    let mut expected_image = false;
+    let mut inline_image = false;
     let mut last_item = String::new();
     while let Some(line) = lines
         .next_line()
@@ -189,6 +194,7 @@ pub async fn chat(
                 let thread = msg["result"]["thread"]["id"]
                     .as_str()
                     .ok_or("Missing Codex thread ID")?;
+                if show_images { image_dir = crate::generated_images::directory(thread); }
                 let mut inputs =
                     vec![json!({"type":"text","text":json!(task.context).to_string()})];
                 inputs.extend_from_slice(&task.visual_input);
@@ -202,6 +208,15 @@ pub async fn chat(
                 }
             }
             (Some(kind @ ("item/started" | "item/completed")), _) => {
+                let item = &p["item"];
+                if show_images && kind == "item/completed" && item["type"] == "imageGeneration"
+                    && item["failure"].is_null() && item["status"] != "failed" {
+                    expected_image = true;
+                    if let Some(data) = item["result"].as_str().filter(|s| !s.is_empty()) {
+                        crate::generated_images::inline(app, task.id, data)?;
+                        inline_image = true;
+                    }
+                }
                 crate::model::tool_activity(app, task.id, &p["item"], kind == "item/started")?;
             }
             (Some("item/agentMessage/delta"), _) => {
@@ -221,6 +236,13 @@ pub async fn chat(
             }
             (Some("turn/completed"), _) => {
                 if p["turn"]["status"] == "completed" {
+                    let files = match image_dir.as_deref() {
+                        Some(dir) => crate::generated_images::import(app, task.id, dir)?,
+                        None => 0,
+                    };
+                    if expected_image && !inline_image && files == 0 {
+                        return Err("Generated image could not be retrieved".into());
+                    }
                     return Ok(usage);
                 }
                 return Err(p["turn"]["error"]["message"]

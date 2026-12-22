@@ -103,17 +103,32 @@ pub fn save(db: &Connection, bot: i64, model: &str) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn search_depth(db: &Connection) -> Result<u8, Error> {
+    Ok(db.query_row("SELECT depth FROM doom_search_settings WHERE id=1", [], |row| row.get(0))?)
+}
+
 pub async fn settings(State(app): State<Shared>) -> Api {
-    Ok(Json(json!({"model":selected(&*app.db()?,-1)?})))
+    let db = app.db()?;
+    Ok(Json(json!({"model":selected(&db,-1)?, "search_depth":search_depth(&db)?})))
 }
 
 #[derive(Deserialize)]
 pub struct Selection {
     model: String,
+    search_depth: Option<u8>,
 }
 
 pub async fn update(State(app): State<Shared>, Json(body): Json<Selection>) -> Api {
-    save(&*app.db()?, -1, &body.model)?;
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    if let Some(depth) = body.search_depth {
+        if depth > 3 {
+            return Err(invalid("검색어 확장 깊이는 0~3 사이여야 합니다"));
+        }
+        tx.execute("UPDATE doom_search_settings SET depth=? WHERE id=1", [depth])?;
+    }
+    save(&tx, -1, &body.model)?;
+    tx.commit()?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -129,4 +144,21 @@ pub async fn catalog(State(app): State<Shared>) -> Api {
     Ok(Json(
         json!({"options":options,"codex_available":catalog.is_ok()}),
     ))
+}
+
+pub fn reply_tone(db: &Connection) -> rusqlite::Result<String> {
+    Ok(db.query_row("SELECT tone FROM doom_tone WHERE id=1", [], |row| row.get(0))
+        .optional()?.unwrap_or_default())
+}
+
+pub async fn tone(State(app): State<Shared>) -> Api {
+    Ok(Json(json!({"tone": reply_tone(&*app.db()?)?})))
+}
+
+pub async fn update_tone(State(app): State<Shared>, Json(input): Json<Value>) -> Api {
+    let tone = input["tone"].as_str().map(str::trim)
+        .filter(|s| s.chars().count() <= 120 && !s.chars().any(char::is_control))
+        .ok_or_else(|| invalid("Expected one line of up to 120 characters"))?;
+    app.db()?.execute("INSERT INTO doom_tone VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET tone=excluded.tone", [tone])?;
+    Ok(Json(json!({"tone":tone})))
 }

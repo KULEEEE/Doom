@@ -4,17 +4,20 @@ use std::{
     io::{self, BufRead, Write},
 };
 
-fn catalog(mac_enabled: bool, notification_only: bool) -> Vec<Value> {
+fn catalog(mac_enabled: bool, notification_only: bool, registration: bool) -> Vec<Value> {
     type ToolSpec = (
         &'static str,
         &'static str,
         &'static [(&'static str, &'static str, bool)],
     );
     let specs:&[ToolSpec]=&[
+        ("register_bot","Register a bot in the administrator's Doom chat. Ask separately about notifications and using the bot's own model. For the latter supply its absolute model_socket path, or an empty string for Doom's model. Returns the bot ID.",&[("name","string",true),("role","string",true),("persona","string",true),("folder","string",true),("writable","boolean",true),("allow_notifications","boolean",true),("model_socket","string",true)]),
         ("list_agents","List bots, workspaces and latest task IDs",&[]),
         ("list_models","List selectable Codex models with descriptions, capabilities and any available cost metadata. Use the model field as the exact delegation ID.",&[]),
         ("assign_task","Delegate work in a bot folder. Reuse a stable topic. Declare relative files to reserve. Optionally select a model from list_models.",&[("bot","integer",true),("topic","string",true),("task","string",true),("files","array",true),("model","string",false)]),
         ("wait_agents","Wait briefly for tasks assigned in this turn, returning current results",&[]),
+        ("create_viewer","Store a self-contained interactive HTML document for this reply. Insert one standalone [[viewer]] line per call, in call order.",&[("html","string",true)]),
+        ("resend_images","Attach the generated images from an earlier Doom reply to the current reply.",&[("turn","integer",true)]),
         ("read_output","Read a task result by turn ID",&[("turn","integer",true)]),
         ("stop_agent","Stop a delegated running task",&[("turn","integer",true)]),
         ("publish_notification","Publish one notification to the administrator from the current authorized bot when explicitly requested. Reuse the same key for retries of the same event. Returns the stored inbox ID and title.",&[("key","string",true),("title","string",true),("body","string",true),("url","string",false)]),
@@ -34,7 +37,7 @@ fn catalog(mac_enabled: bool, notification_only: bool) -> Vec<Value> {
         ("mac_click", "Click the primary display at x,y in logical points.", &[("x","integer",true),("y","integer",true)]),
         ("mac_type", "Type plain text into the focused Mac app.", &[("text","string",true)]),
     ];
-    specs.iter().filter(|(name, _, _)| (*name == "publish_notification") == notification_only).chain(mac.iter().filter(|_| mac_enabled && !notification_only)).map(|(name,description,fields)|{
+    specs.iter().filter(|(name, _, _)| (*name == "publish_notification") == notification_only && (*name != "register_bot" || registration)).chain(mac.iter().filter(|_| mac_enabled && !notification_only)).map(|(name,description,fields)|{
         let mut props=serde_json::Map::new();
         let mut required=Vec::new();
         for &(key,ty,needed) in *fields{
@@ -67,7 +70,7 @@ pub async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"doom","version":env!("CARGO_PKG_VERSION")}})
             }
             Some("ping") => json!({}),
-            Some("tools/list") => json!({"tools":catalog(env::var("DOOM_MAC_TOOLS").as_deref() == Ok("1"), env::var("DOOM_NOTIFY_ONLY").as_deref() == Ok("1"))}),
+            Some("tools/list") => json!({"tools":catalog(env::var("DOOM_MAC_TOOLS").as_deref() == Ok("1"), env::var("DOOM_NOTIFY_ONLY").as_deref() == Ok("1"), env::var("DOOM_REGISTER_BOT").as_deref() == Ok("1"))}),
             Some("tools/call") => {
                 let response = client
                     .post(format!("{origin}/internal/tool"))

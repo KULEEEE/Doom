@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#123536">
+  <meta name="theme-color" content="#10201e">
   <link rel="stylesheet" href="/app.css">
   <script src="/media.js" defer></script>
   <script src="/app.js" defer></script>
+  <script src="/display.js" defer></script>
   <script src="/notifications.js" defer></script>
   <script src="/database.js" defer></script>
   <link id="doom-icon" rel="icon" href="/doom-face.svg" type="image/svg+xml">
@@ -17,17 +18,17 @@
   <header class="top">
     <button id="header-menu-toggle" type="button" aria-expanded="false" aria-controls="header-menu"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14"/></svg>메뉴</button>
     <div id="header-menu" class="header-menu">
-      <button id="header-menu-close" type="button">닫기</button>
+      <div class="drawer-heading"><strong>메뉴</strong><button id="header-menu-close" type="button">닫기</button></div>
       <nav id="main-tabs" class="main-tabs" hidden aria-label="Doom">
         <button id="tab-doom" type="button"><img class="tab-face" data-doom-photo src="/doom-face.svg" alt="">Doom</button>
         <button id="tab-bots" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 5-3 5 3v6l-5 3-5-3zm10 0 4-2 4 2v6l-4 2-4-2M6 10h4m6 0h2"/></svg>Bots</button>
         <button id="tab-tower" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 20h10M9 18l2-7h2l2 7M4 5l3 4m13-4-3 4M7 4l5 4 5-4"/><circle cx="12" cy="9" r="2"/></svg>관제탑</button>
-        <button id="tab-settings" type="button">설정</button>
+        <button id="tab-settings" type="button"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h6m4 0h6M4 17h10m4 0h2M10 4v6m4 4v6"/></svg>설정</button>
       </nav>
       <select id="language" aria-label="언어 / Language"><option value="ko">한국어</option><option value="en">English</option></select>
-      <button id="accounts-button" hidden>계정 관리</button>
+      <button id="accounts-button" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-2c0-5 14-5 14 0v2M15 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg>계정 관리</button>
       <button id="database" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v11c0 4 16 4 16 0V6M4 12c1 4 15 4 16 0"/></svg>기억·기록</button>
-      <button id="original-search" hidden>대화 원문 검색</button>
+      <button id="original-search" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 15l5 5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"/></svg>대화 원문 검색</button>
       <button id="usage" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M4 14l4-5 4 3 7-8m-5 0h5v5"/></svg>사용량</button>
       <button id="lock" hidden><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></svg>로그아웃</button>
     </div>
@@ -37,6 +38,7 @@
       <span id="notification-label">알림</span>
       <span id="notification-count" hidden></span>
     </button>
+    <button id="screen-toggle" hidden aria-expanded="false" aria-controls="screen-panel"><svg class="nav-glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M12 18v3M7 21h10"/></svg>화면</button>
     <a class="brand" href="/" aria-label="Doom 홈"><img class="brand-face" data-doom-photo src="/doom-face.svg" alt=""><span>Doom</span></a>
   </header>
   <section id="notification-panel" aria-labelledby="notification-heading" hidden>
@@ -83,22 +85,71 @@
       <div id="account-grants"></div><p id="account-error" role="status"></p>
       <button id="accounts-close">닫기</button>
     </dialog>
+    <section id="screen-panel" hidden aria-label="Mac 화면">
+      <div class="screen-tools">
+        <span id="screen-status" role="status"></span>
+        <button id="screen-lock-view">잠금화면</button>
+        <button id="screen-control" aria-pressed="false">제어</button>
+        <button id="screen-expand" aria-pressed="false">전체 화면</button>
+        <button id="screen-close">닫기</button>
+      </div>
+      <div id="screen-share" hidden></div>
+      <form id="screen-auth" hidden>
+        <label><span>Mac 계정</span><input name="username" autocomplete="off" autocapitalize="none"></label>
+        <label><span>암호</span><input name="password" type="password" required autocomplete="off"></label>
+        <button>연결</button>
+      </form>
+      <div id="screen-stage">
+        <video muted autoplay playsinline hidden></video>
+        <img alt="Mac" hidden>
+      </div>
+      <form id="screen-keys" hidden>
+        <button type="button" id="screen-up" aria-label="위로 스크롤">↑</button>
+        <button type="button" id="screen-down" aria-label="아래로 스크롤">↓</button>
+        <input aria-label="Mac에 입력" maxlength="256" autocomplete="off">
+        <button>입력</button>
+        <button type="button" id="screen-backspace" aria-label="Mac에서 앞 글자 지우기">⌫</button>
+        <button type="button" id="screen-enter">↵</button>
+        <div id="screen-shortcuts">
+          <button type="button" data-shortcut="app-switch" aria-label="앱 전환">⌘ Tab</button>
+          <button type="button" data-shortcut="window-switch" aria-label="창 전환">⌘ &#96;</button>
+          <button type="button" data-shortcut="select-all" aria-label="전체 선택">⌘ A</button>
+          <button type="button" data-shortcut="mission-control" aria-label="Mission Control">⌃ ↑</button>
+          <button type="button" data-shortcut="previous-space" aria-label="이전 데스크탑">⌃ ←</button>
+          <button type="button" data-shortcut="next-space" aria-label="다음 데스크탑">⌃ →</button>
+        </div>
+      </form>
+    </section>
     <section id="app" hidden>
       <section id="view-doom" class="doom-board">
         <div class="doom-profile">
           <img class="doom-profile-face" data-doom-photo src="/doom-face.svg" alt="">
           <h1 tabindex="-1">Doom</h1>
-          <button id="doom-photo-select" type="button">프로필 사진 선택</button>
-          <button id="doom-photo-reset" type="button" hidden>기본 사진으로</button>
-          <input id="doom-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,.heif" hidden>
+
         </div>
         <div id="doom-pane"></div>
       </section>
       <section id="view-tower" hidden><h1 tabindex="-1">관제탑</h1><p id="tower-empty" hidden>현재 실행 중인 세션이 없습니다.</p><div id="tower-grid"></div></section>
       <section id="view-settings" hidden>
         <h1 tabindex="-1">설정</h1>
+        <div class="profile-settings">
+          <img class="doom-profile-face" data-doom-photo src="/doom-face.svg" alt="">
+          <button id="doom-photo-select" type="button">프로필 사진 선택</button>
+          <button id="doom-photo-reset" type="button" hidden>기본 사진으로</button>
+          <input id="doom-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif,.heic,.heif" hidden>
+        </div>
+        <form id="doom-tone-form">
+          <label>둠 말투<input name="tone" maxlength="120" list="doom-tones" disabled></label>
+          <datalist id="doom-tones"></datalist>
+          <button disabled>저장</button>
+          <span role="status"></span>
+        </form>
         <form id="doom-model-form">
           <label>둠 본체 모델<select name="model" disabled></select></label>
+          <label>검색어 확장 깊이<select name="search_depth" disabled>
+            <option>0</option><option>1</option><option>2</option><option>3</option>
+          </select></label>
+          <p>첫 기억 검색에서 근거가 부족할 때, 비슷한 표현으로 다시 찾을 수 있는 횟수입니다.</p>
           <button class="primary" disabled>저장</button>
           <p id="doom-model-status" role="status"></p>
         </form>

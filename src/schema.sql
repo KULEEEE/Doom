@@ -1,4 +1,10 @@
 PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS doom_tone (id INTEGER PRIMARY KEY CHECK(id=1), tone TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS doom_search_settings (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  depth INTEGER NOT NULL CHECK(depth BETWEEN 0 AND 3)
+);
+INSERT OR IGNORE INTO doom_search_settings VALUES(1,1);
 CREATE TABLE IF NOT EXISTS doom_profile (
   id INTEGER PRIMARY KEY CHECK(id=1),
   photo BLOB NOT NULL CHECK(length(photo) BETWEEN 4 AND 131072)
@@ -85,3 +91,6 @@ CREATE TRIGGER IF NOT EXISTS record_selected_provider AFTER INSERT ON model_requ
 WHEN NEW.model LIKE '@%/%' BEGIN
   UPDATE model_requests SET provider=substr(NEW.model,2,instr(NEW.model,'/')-2) WHERE id=NEW.id;
 END;
+
+CREATE TABLE IF NOT EXISTS turn_viewers(id INTEGER PRIMARY KEY, turn INTEGER NOT NULL REFERENCES turns(id) ON DELETE CASCADE, html TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS turn_viewers_turn ON turn_viewers(turn,id);

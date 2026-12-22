@@ -28,8 +28,14 @@ app-server)
   read -r initialize
   echo '{"id":1,"result":{}}'
   read -r ready; read -r thread
+  case "$thread" in *model/list*) echo '{"id":2,"result":{"data":[],"nextCursor":null}}'; exit 0;; esac
   echo '{"id":2,"result":{"thread":{"id":"test"}}}'
   read -r turn
+  case "$thread" in *'Classify the latest'*)
+    printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"{\"bot\":null}"}}'
+    echo '{"method":"turn/completed","params":{"turn":{"status":"completed"}}}'
+    exit 0;;
+  esac
   printf '%s\n' "$turn" >> owner-input
   echo '{"method":"item/agentMessage/delta","params":{"itemId":"answer","delta":"OK"}}'
   echo '{"method":"turn/completed","params":{"turn":{"status":"completed"}}}';;

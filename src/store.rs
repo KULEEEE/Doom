@@ -50,153 +50,15 @@ fn doom_context_impl(
     base: &str,
     attachment: Option<&Value>,
 ) -> Result<(String, Vec<Value>), Error> {
-    let recent = rows(db,"SELECT json_object('id',id,'user',prompt,'assistant',output) FROM (SELECT * FROM turns WHERE workspace_id=-1 AND status='completed' AND NOT EXISTS(SELECT 1 FROM jobs WHERE turn=turns.id AND scheduled=1 AND trim(output)='NOTHING') ORDER BY id DESC LIMIT 2) ORDER BY id",[])?;
-    let active = rows(db,"SELECT record FROM memory_records JOIN memory USING(key) WHERE archived=0 AND (scope IS NULL OR scope=-1) AND (valid_until IS NULL OR date(valid_until)>=date('now','localtime')) ORDER BY key",[])?;
-    let rules: Vec<Value> = active
-        .iter()
-        .filter(|m| {
-            m["kind"] == "rule"
-                || (m["locked"] == 1
-                    && ["preference", "schedule", "procedure", "open"]
-                        .contains(&m["kind"].as_str().unwrap_or("")))
-        })
-        .cloned()
-        .collect();
-    let instructions = format!("{base}\nActive mandatory memory: {}", json!(rules));
-    let mut context = recent.clone();
+    let recent = rows(db,"SELECT json_object('id',id,'user',prompt,'assistant',output,'assigned_bot',(SELECT w.bot_id FROM jobs j JOIN turns child ON child.id=j.turn JOIN workspaces w ON w.id=child.workspace_id WHERE j.parent=recent.id ORDER BY child.id DESC LIMIT 1)) FROM (SELECT * FROM turns WHERE workspace_id=-1 AND status='completed' AND NOT EXISTS(SELECT 1 FROM jobs WHERE turn=turns.id AND scheduled=1 AND trim(output)='NOTHING') ORDER BY id DESC LIMIT 2) recent ORDER BY id",[])?;
+    let rules = rows(db,"SELECT record FROM memory_records JOIN memory USING(key) WHERE archived=0 AND (scope IS NULL OR scope=-1) AND (valid_until IS NULL OR date(valid_until)>=date('now','localtime')) AND (kind='rule' OR (locked=1 AND kind IN ('preference','schedule','procedure','open'))) ORDER BY key",[])?;
+    let depth = crate::model_settings::search_depth(db)?;
+    let instructions = format!("{base}\nActive mandatory memory: {}\nUse recent turns and attachments to interpret the request. When historical evidence is needed, choose a focused term and call memory_search with expand=false. If evidence is insufficient, use up to {depth} additional keyword expansion rounds. For each round choose one new synonym or closely related expression for the preceding term that still fits the original intent. Skip repeated queries and stop once evidence is sufficient. Open relevant source IDs for details. Graph traversal is separate from keyword expansion.", json!(rules));
+    let mut context = recent;
     context.extend(attachment.cloned());
     context.push(json!({"role":"user","content":prompt}));
     if instructions.len() + json!(context).to_string().len() > CONTEXT_BYTES {
         return Err(invalid("Mandatory context exceeds the context budget"));
-    }
-    // Deictic follow-ups already have the recent turns and current attachment.
-    // Only topic-bearing terms should seed a search outside that context.
-    let query = prompt.to_lowercase();
-    let mut words = Vec::new();
-    for word in query.split(|c: char| !c.is_alphanumeric()) {
-        if word.chars().count() < 2 || matches!(word,
-            "이거" | "이건" | "이걸" | "이게" | "이거는" | "이거랑" | "이것" |
-            "그거" | "그건" | "그걸" | "그게" | "그거는" | "그것" | "저거" |
-            "내가" | "제가" | "나는" | "저는" | "니가" | "너가" | "우리" |
-            "좀더" | "한번" | "다시" | "자세히" | "관련한" | "이런" | "그런" |
-            "검색해서" | "알아봐" | "찾아봐" | "알려줘" | "해줘" | "해봐" |
-            "the" | "this" | "that" | "please" | "and" | "for" | "you")
-            || words.contains(&word)
-        {
-            continue;
-        }
-        words.push(word);
-        if words.len() == 32 {
-            break;
-        }
-    }
-    let relevance = |text: &str| -> usize {
-        let text = text.to_lowercase();
-        words.iter().filter(|word| text.contains(**word)).count()
-    };
-    let mut candidates: Vec<(usize, i64, Value)> = Vec::new();
-    for m in active {
-        let score = relevance(&format!(
-            "{} {} {} {}",
-            m["key"].as_str().unwrap_or(""),
-            m["title"].as_str().unwrap_or(""),
-            m["body"].as_str().unwrap_or(""),
-            m["tags"].as_str().unwrap_or("")
-        ));
-        if score == 0 {
-            continue;
-        }
-        let key = m["key"].as_str().unwrap_or("");
-        let last: i64 = db.query_row("SELECT coalesce((SELECT recalled_at FROM recall_usage WHERE kind='memory' AND item=?),0)",[key],|r|r.get(0))?;
-        let relations = rows(db,"SELECT json_object('from',l.src,'to',l.dst,'relation',l.relation,'source',l.source,'memory',json(r.record),'evidence',json(CASE WHEN e.id IS NULL THEN 'null' ELSE json_object('source',e.id,'prompt',substr(e.prompt,1,3000),'output',substr(e.output,1,6000),'truncated',length(e.prompt)>3000 OR length(e.output)>6000) END)) FROM memory_relations l JOIN memory m ON m.key=CASE WHEN l.src=?1 THEN l.dst ELSE l.src END JOIN memory_records r ON r.key=m.key LEFT JOIN evidence e ON e.id=l.source WHERE (l.src=?1 OR (l.dst=?1 AND l.relation<>'same_source')) AND m.archived=0 AND (m.scope IS NULL OR m.scope=-1) LIMIT 10",[key])?;
-        let evidence = if let Some(id) = m["source"].as_i64() {
-            rows(db,"SELECT json_object('source',id,'prompt',substr(prompt,1,3000),'output',substr(output,1,6000),'truncated',length(prompt)>3000 OR length(output)>6000) FROM evidence WHERE id=?",[id])?.into_iter().next()
-        } else {
-            None
-        };
-        let original_links = match m["source"].as_i64() {
-            Some(id) => original_neighbors(db, id)?,
-            None => vec![],
-        };
-        candidates.push((
-            score,
-            last,
-            json!({"memory":m,"evidence":evidence,"relations":relations,"original_links":original_links}),
-        ));
-    }
-    if !words.is_empty() {
-        let originals = original_matches(db, &words.join(" "), 100, false)?;
-        for item in originals {
-            if recent.iter().any(|r| r["id"] == item["source"]) {
-                continue;
-            }
-            let score = relevance(&format!(
-                "{} {}",
-                item["prompt"].as_str().unwrap_or(""),
-                item["output"].as_str().unwrap_or("")
-            ));
-            if score == 0 {
-                continue;
-            }
-            let id = item["source"].to_string();
-            let last: i64 = db.query_row("SELECT coalesce(accessed,0) FROM source_stats WHERE id=?",[id],|r|r.get(0))?;
-            let neighbors = original_neighbors(db, item["source"].as_i64().unwrap())?;
-            candidates.push((
-                score,
-                last,
-                json!({"original":item,"original_links":neighbors}),
-            ));
-        }
-    }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-    let recent_links = recent
-        .iter()
-        .filter_map(|turn| turn["id"].as_i64())
-        .map(|id| original_neighbors(db, id))
-        .collect::<Result<Vec<_>, _>>()?;
-    candidates.extend(
-        recent_links
-            .into_iter()
-            .flatten()
-            .map(|link| (0, 0, json!({"original_link":link}))),
-    );
-    let mut selected = Vec::new();
-    for (_, _, mut candidate) in candidates {
-        loop {
-            let mut proposed = recent.clone();
-            proposed.extend(attachment.cloned());
-            let mut trial = selected.clone();
-            trial.push(candidate.clone());
-            proposed.push(json!({"recalled":trial}));
-            proposed.push(json!({"role":"user","content":prompt}));
-            if instructions.len() + json!(proposed).to_string().len() <= CONTEXT_BYTES {
-                break;
-            }
-            if candidate["relations"]
-                .as_array_mut()
-                .is_some_and(|relations| relations.pop().is_some())
-            {
-                continue;
-            }
-            if candidate["original_links"]
-                .as_array_mut()
-                .is_some_and(|links| links.pop().is_some())
-            {
-                continue;
-            }
-            break;
-        }
-        selected.push(candidate);
-        let mut proposed = recent.clone();
-        proposed.extend(attachment.cloned());
-        proposed.push(json!({"recalled":selected}));
-        proposed.push(json!({"role":"user","content":prompt}));
-        if instructions.len() + json!(proposed).to_string().len() > CONTEXT_BYTES {
-            selected.pop();
-        }
-    }
-    if !selected.is_empty() {
-        context.insert(context.len() - 1, json!({"recalled":selected}));
     }
     Ok((instructions, context))
 }
@@ -421,7 +283,7 @@ pub fn search(db: &Connection, v: &Value) -> Result<Value, Error> {
 
 fn source_nodes(db: &Connection) -> Result<Vec<Value>, Error> {
     let mut nodes=rows(db,"WITH degree AS (
-        SELECT id,count(*) AS n FROM (SELECT src AS id FROM evidence_links UNION ALL SELECT dst FROM evidence_links) GROUP BY id
+        SELECT id,count(*) AS n FROM (SELECT src AS id FROM evidence_links WHERE relation='resumes' UNION ALL SELECT dst FROM evidence_links WHERE relation='resumes') GROUP BY id
     ) SELECT json_object('id',e.id,'topic',e.topic,'prompt',substr(e.prompt,1,100),'bot',e.bot,'bot_name',b.name,
         'uses',s.uses,'peak',max(s.uses) OVER (), 'degree',coalesce(d.n,0),'age',c.turns-s.born,
         'days',max(0,unixepoch()-coalesce(s.accessed,unixepoch(e.recorded),unixepoch()))/86400.0)
@@ -429,10 +291,11 @@ fn source_nodes(db: &Connection) -> Result<Vec<Value>, Error> {
         LEFT JOIN bots b ON b.id=e.bot ORDER BY e.workspace,e.id",[])?;
     for n in &mut nodes {
         let val = |key: &str| n[key].as_f64().unwrap();
-        let score = 0.35 * (-val("days") / 90.0).exp2()
-            + 0.25 * val("uses").ln_1p() / (2.0 + val("peak")).ln()
-            + 0.20 * (val("degree").ln_1p() / 11_f64.ln()).min(1.0)
-            + 0.20 * (-val("age") / 1000.0).exp2();
+        let recency = (-val("days") / 5.0).exp2();
+        let frequency = val("uses").ln_1p() / (2.0 + val("peak")).ln();
+        let connections = (val("degree").ln_1p() / 11_f64.ln()).min(1.0);
+        let score = recency * (0.35 + 0.25 * frequency + 0.20 * connections)
+            + 0.20 * (-val("age") / 200.0).exp2();
         n["score"] = json!(score);
     }
     Ok(nodes)
@@ -476,7 +339,7 @@ pub fn snapshot(db: &Connection) -> Result<Value, Error> {
       "memory":rows(db,"SELECT record FROM memory_records ORDER BY key",[])?,
       "relations":rows(db,"SELECT json_object('src',src,'dst',dst,'relation',relation,'source',source,'derived',derived) FROM (SELECT src,dst,relation,source,0 AS derived FROM memory_links UNION ALL SELECT a.key,b.key,'same_source',a.source_id,1 FROM memory a JOIN memory b ON a.source_id=b.source_id AND a.key<b.key WHERE a.archived=0 AND b.archived=0 AND a.scope IS b.scope) ORDER BY src,dst,relation,derived",[])?,
       "original_nodes":source_nodes(db)?,
-      "original_edges":rows(db,"SELECT json_object('src',src,'dst',dst,'relation',relation,'source',source) FROM evidence_links ORDER BY src,dst,relation",[])?,
+      "original_edges":rows(db,"SELECT json_object('src',src,'dst',dst,'relation',relation,'source',source) FROM original_graph_edges ORDER BY src,dst,relation",[])?,
       "schedules":rows(db,"SELECT json_object('id',id,'timing',timing,'prompt',prompt,'next_at',next_at) FROM schedules ORDER BY next_at",[])?
     }))
 }

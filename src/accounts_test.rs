@@ -108,6 +108,12 @@ async fn legacy_owner_member_boundaries_and_revoke() {
         assert_eq!(code, 200);
         users.push(user["token"].as_str().unwrap().to_owned());
     }
+    for path in ["/api/display", "/api/display/input"] {
+        assert_eq!(request(&r, "POST", path, "", json!({})).await.0, 401);
+        assert_eq!(request(&r, "POST", path, &users[0], json!({})).await.0, 403);
+    }
+    assert_eq!(request(&r, "GET", "/api/display/available", admin, Value::Null).await,
+        (200, json!(cfg!(target_os = "macos"))));
     let room = "/api/member/bots/1";
     for (method, path) in [
         ("GET", "/api/accounts"),

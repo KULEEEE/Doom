@@ -43,6 +43,9 @@ case " $* " in
   read -r ready; read -r thread
   echo '{"id":2,"result":{"thread":{"id":"demo"}}}'
   read -r turn
+  case "$turn" in *generated-image-fixture*)
+    echo '{"method":"item/completed","params":{"item":{"id":"picture","type":"imageGeneration","status":"completed","result":"iVBORw0KGgo="}}}' ;;
+  esac
   case "$turn" in *scheduled-fixture*) answer=NOTHING;; *) answer=Doom;; esac
   echo "{\"method\":\"item/agentMessage/delta\",\"params\":{\"itemId\":\"a\",\"delta\":\"$answer\"}}"
   echo '{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":9,"outputTokens":2,"cachedInputTokens":1}}}}'
@@ -281,6 +284,37 @@ async fn control_room_and_chat_attachment_lifecycle() {
 }
 
 #[tokio::test]
+async fn generated_image_turn_keeps_one_downloadable_original() {
+    let f = Fixture::new();
+    let turn = orchestration::launch(&f.app, -1, "generated-image-fixture", "English", None, None, &[]).unwrap();
+    assert_eq!(f.output(turn).await, "Doom");
+    let bytes = b"\x89PNG\r\n\x1a\n";
+    fs::write(f.dir.join("exec-example.png"), bytes).unwrap();
+    assert_eq!(generated_images::import(&f.app, turn, &f.dir).unwrap(), 1);
+    let history = turns(State(f.app.clone()), Path(-1)).await.unwrap();
+    let images = history.0[0]["images"].as_array().unwrap();
+    assert_eq!(images.len(), 1);
+    let target = f.app.db().unwrap().query_row(
+        "INSERT INTO turns(workspace_id,prompt,model) VALUES(-1,'show it again','fixture') RETURNING id",
+        [], |row| row.get::<_, i64>(0),
+    ).unwrap();
+    let request = json!({"name":"resend_images","arguments":{"turn":turn}});
+    for _ in 0..2 {
+        let result = orchestration::dispatch(&f.app, &request, Some(target), false).await.unwrap();
+        assert_eq!(result["attached"], 1);
+    }
+    let resent = turns(State(f.app.clone()), Path(-1)).await.unwrap();
+    let copies = resent.0[1]["images"].as_array().unwrap();
+    assert_eq!(copies.len(), 1);
+    let copy = generated_images::image(State(f.app.clone()), Path(copies[0]["id"].as_i64().unwrap())).await.unwrap();
+    assert_eq!(axum::body::to_bytes(copy.into_body(), 100).await.unwrap().as_ref(), bytes);
+    assert_eq!(history.0[0]["attachments"], json!([]));
+    let response = generated_images::image(State(f.app.clone()), Path(images[0]["id"].as_i64().unwrap())).await.unwrap();
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(axum::body::to_bytes(response.into_body(), 100).await.unwrap().as_ref(), bytes);
+}
+
+#[tokio::test]
 async fn automatic_memory_links_and_archiving() {
     let f = Fixture::new();
     for (key, title) in [("one", "needle"), ("two", "related")] {
@@ -325,7 +359,7 @@ async fn automatic_memory_links_and_archiving() {
 }
 
 #[tokio::test]
-async fn doom_context_budget_recall_and_relations() {
+async fn doom_context_uses_mandatory_rules_recent_turns_and_search_depth() {
     let f = Fixture::new();
     let db = f.app.db().unwrap();
     db.execute("INSERT INTO turns(workspace_id,prompt,output,model,status) VALUES(-1,'first recent','one','test','completed'),(-1,'previous question','two','test','completed')",[]).unwrap();
@@ -336,114 +370,19 @@ async fn doom_context_budget_recall_and_relations() {
     )
     .unwrap();
     store::put(&db, &json!({"key":"decision","kind":"report","title":"database choice","body":"SQLite decision","source":1}), true).unwrap();
-    store::put(
-        &db,
-        &json!({"key":"reason","kind":"report","title":"reason","body":"portability","source":1}),
-        true,
-    )
-    .unwrap();
-    store::put(
-        &db,
-        &json!({"key":"unrelated","kind":"open","title":"weather","body":"rain"}),
-        true,
-    )
-    .unwrap();
-    store::put(&db, &json!({"key":"other-bot","kind":"open","title":"SQLite database choice","body":"private","bot":1}), true).unwrap();
-    db.execute(
-        "INSERT INTO memory_links VALUES('reason','decision','supports',1)",
-        [],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO memory_links VALUES('reason','policy','supports',1)",
-        [],
-    )
-    .unwrap();
     let (instructions, context) =
         store::doom_context(&db, "SQLite database choice", "base").unwrap();
     assert!(instructions.contains("mandatory"));
     assert_eq!(context[0]["user"], "first recent");
     assert_eq!(context[1]["user"], "previous question");
-    let recalled = context[2]["recalled"].as_array().unwrap();
-    let decision = recalled
-        .iter()
-        .find(|r| r["memory"]["key"] == "decision")
-        .unwrap();
-    assert!(decision["relations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|r| r["from"] == "reason" && r["to"] == "decision" && r["evidence"]["source"] == 1));
-    let (_, rule_context) = store::doom_context(&db, "policy", "base").unwrap();
-    assert!(rule_context
-        .iter()
-        .filter_map(|v| v["recalled"].as_array())
-        .flatten()
-        .any(|r| r["memory"]["key"] == "policy"
-            && r["relations"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|edge| edge["source"] == 1)));
-    assert!(!json!(context).to_string().contains("unrelated"));
-    assert!(!json!(context).to_string().contains("other-bot"));
-    assert!(instructions.len() + json!(context).to_string().len() <= store::CONTEXT_BYTES);
-    store::record_recall(&db, None, &context).unwrap();
-    assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM recall_usage WHERE kind='memory' AND item='decision'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        1
-    );
-    store::put(
-        &db,
-        &json!({"key":"older","kind":"open","title":"ranking term","body":"item"}),
-        true,
-    )
-    .unwrap();
-    store::put(
-        &db,
-        &json!({"key":"newer","kind":"open","title":"ranking term","body":"item"}),
-        true,
-    )
-    .unwrap();
-    db.execute("INSERT INTO recall_usage VALUES('memory','newer',100)", [])
-        .unwrap();
-    let (_, ranked) = store::doom_context(&db, "ranking term", "base").unwrap();
-    let ranked = ranked
-        .iter()
-        .find_map(|v| v["recalled"].as_array())
-        .unwrap();
-    let keys: Vec<&str> = ranked
-        .iter()
-        .filter_map(|v| v["memory"]["key"].as_str())
-        .collect();
-    assert!(
-        keys.iter().position(|k| *k == "newer").unwrap()
-            < keys.iter().position(|k| *k == "older").unwrap()
-    );
-    store::put(
-        &db,
-        &json!({"key":"more-relevant","kind":"open","title":"ranking term bonus","body":"item"}),
-        true,
-    )
-    .unwrap();
-    let (_, ranked) = store::doom_context(&db, "ranking term bonus", "base").unwrap();
-    let ranked = ranked
-        .iter()
-        .find_map(|v| v["recalled"].as_array())
-        .unwrap();
-    let keys: Vec<&str> = ranked
-        .iter()
-        .filter_map(|v| v["memory"]["key"].as_str())
-        .collect();
-    assert!(
-        keys.iter().position(|k| *k == "more-relevant").unwrap()
-            < keys.iter().position(|k| *k == "newer").unwrap()
-    );
+    assert_eq!(context.len(), 3);
+    assert_eq!(context[2]["content"], "SQLite database choice");
+    assert!(instructions.contains("up to 1 additional"));
+    for depth in [0, 2, 3] {
+        db.execute("UPDATE doom_search_settings SET depth=?", [depth]).unwrap();
+        let (instructions, _) = store::doom_context(&db, "policy", "base").unwrap();
+        assert!(instructions.contains(&format!("up to {depth} additional")));
+    }
     assert!(store::doom_context(&db, &"x".repeat(store::CONTEXT_BYTES), "base").is_err());
     assert_eq!(
         db.query_row("SELECT output FROM turns WHERE id=1", [], |r| r
@@ -554,6 +493,12 @@ async fn recall_tracks_model_retrieval_without_changing_originals() {
         db.execute("UPDATE turns SET status=?,output='see #1 and #1' WHERE id=?", params![status,id]).unwrap();
         assert_eq!(uses(), expected);
     }
+    let graph = store::snapshot(&db).unwrap();
+    let edges = graph["original_edges"].as_array().unwrap();
+    assert!(edges.contains(&json!({"src":1,"dst":44,"relation":"delivered","source":44})));
+    assert!(edges.contains(&json!({"src":1,"dst":46,"relation":"cited","source":46})));
+    assert!(!edges.iter().any(|e| e["dst"] == 45 && e["relation"] == "cited"));
+    assert_eq!(db.query_row("SELECT count(*) FROM answer_sources", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
 }
 
 #[tokio::test]
@@ -569,7 +514,9 @@ async fn generic_followup_keeps_attachment_without_recalling_unrelated_original(
         assert!(!json!(context).to_string().contains("휘닉스"));
     }
     let (_, context) = store::doom_context(&db, "휘닉스 파크", "").unwrap();
-    assert!(json!(context).to_string().contains("티켓"));
+    assert!(!json!(context).to_string().contains("티켓"));
+    let found = store::search(&db, &json!({"query":"휘닉스 파크","expand":false})).unwrap();
+    assert_eq!(found["originals"][0]["source"], 40);
 }
 
 #[tokio::test]
@@ -880,13 +827,18 @@ fn source_retention_boundaries_recovery_and_restart() {
       INSERT INTO experiments(query,source) VALUES('trial',1);
       INSERT INTO memory(key,kind,title,body,tags,locked,source_id) VALUES('k','open','t','b','',0,1);
       UPDATE source_clock SET turns=1199,swept=800;
-      UPDATE source_stats SET born=200;").unwrap();
+      UPDATE source_stats SET born=1000;").unwrap();
     let count=|sql:&str| db.query_row(sql,[],|r|r.get::<_,i64>(0)).unwrap();
     store::sweep_sources(&db).unwrap();
     assert_eq!(count("SELECT count(*) FROM evidence"),2);
     db.execute_batch("UPDATE source_clock SET turns=1200").unwrap();
     let snapshot=store::snapshot(&db).unwrap();
     assert_eq!(snapshot["original_nodes"][0]["score"],0.10);
+    db.execute_batch("INSERT INTO evidence_links VALUES(1,2,'next_turn',2);
+        UPDATE source_stats SET uses=100 WHERE id=1;").unwrap();
+    let aged = store::snapshot(&db).unwrap();
+    assert_eq!(aged["original_nodes"][0]["degree"],0);
+    assert_eq!(aged["original_nodes"][0]["score"],0.10);
     store::sweep_sources(&db).unwrap();
     assert_eq!(count("SELECT count(*) FROM evidence"),2);
     store::record_source_open(&db,2).unwrap();
@@ -940,4 +892,20 @@ fn running_server_allows_readers_and_excludes_duplicate_servers() {
     drop((reader, db, lock));
     drop(open_server_db(&dir).unwrap());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn viewer_tool_preserves_document_order_in_history() {
+    let f = Fixture::new();
+    let turn = f.app.db().unwrap().query_row(
+        "INSERT INTO turns(workspace_id,prompt,model) VALUES(-1,'interactive formula','fixture') RETURNING id",
+        [], |row| row.get::<_, i64>(0),
+    ).unwrap();
+    for html in ["<svg></svg>", "<canvas></canvas>"] {
+        let request = json!({"name":"create_viewer","arguments":{"html":html}});
+        let result = orchestration::dispatch(&f.app, &request, Some(turn), false).await.unwrap();
+        assert_eq!(result["marker"], "[[viewer]]");
+    }
+    let history = turns(State(f.app.clone()), Path(-1)).await.unwrap();
+    assert_eq!(history.0[0]["viewers"], json!(["<svg></svg>", "<canvas></canvas>"]));
 }

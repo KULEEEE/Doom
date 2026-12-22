@@ -167,6 +167,8 @@ async fn stage1_http_and_restart() {
         .await
         .unwrap();
     let bot_path = format!("/api/bots/{}", created["id"].as_i64().unwrap());
+    server.request(Method::PUT, "/api/settings/model", Some(json!({"model":"doom-fixture","search_depth":2})), StatusCode::OK).await;
+    server.request(Method::PUT, "/api/settings/model", Some(json!({"model":"invalid-change","search_depth":4})), StatusCode::BAD_REQUEST).await;
     server.request(Method::PUT, "/api/settings/model", Some(json!({"model":"doom-fixture"})), StatusCode::OK).await;
     bot["role"] = json!("수정됨");
     bot["model"] = json!("bot-fixture");
@@ -302,6 +304,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":20,"cached_input_tokens":
     let settings: Value = server.request(Method::GET, "/api/settings/model", None, StatusCode::OK)
         .await.json().await.unwrap();
     assert_eq!(settings["model"], "doom-fixture");
+    assert_eq!(settings["search_depth"], 2);
     let restored: Vec<Value> = server
         .request(Method::GET, &workspaces, None, StatusCode::OK)
         .await
@@ -437,6 +440,39 @@ async fn main_chat_routes_original_attachment_using_bot_registration() {
             .unwrap();
         assert_eq!(count, 0);
     }
+    service.abort();
+    std::fs::remove_file(socket).unwrap();
+}
+
+#[tokio::test]
+async fn named_local_question_and_correction_use_registered_socket() {
+    let data = DataDir::new();
+    let server = Server::start(&data.0).await;
+    let db = rusqlite::Connection::open(data.0.join("doom.sqlite3")).unwrap();
+    let socket = PathBuf::from("/tmp").join(format!("{}.sock", uuid::Uuid::new_v4()));
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let route = axum::routing::post(|axum::Json(input): axum::Json<Value>| async move {
+        assert!(input["history"].is_null());
+        axum::Json(json!({"answer":input["prompt"]}))
+    });
+    let service = tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().route("/turns", route)).await.unwrap()
+    });
+    db.execute("INSERT INTO bots(name,role,persona,folder) VALUES('의사','','','.')", []).unwrap();
+    let bot = db.last_insert_rowid();
+    db.execute("INSERT INTO local_bot_endpoints VALUES(?,?)", rusqlite::params![bot,socket.to_str().unwrap()]).unwrap();
+    db.execute("INSERT INTO turns(workspace_id,prompt,model,status) VALUES(-1,'이전 질문','test','done')", []).unwrap();
+    let previous = db.last_insert_rowid();
+    for (prompt, expected) in [
+        ("검사 원리를 의사한테 물어봐","검사 원리를 의사한테 물어봐"),
+        ("의사봇에게 질문해 줘","의사봇에게 질문해 줘"),
+        ("의사봇한테 물어보란거였음","이전 질문"),
+    ] {
+        let reply: Value = server.request(Method::POST,"/api/workspaces/-1/turns",
+            Some(json!({"prompt":prompt,"previous_turn":previous})),StatusCode::OK).await.json().await.unwrap();
+        assert_eq!(reply,json!({"answer":expected,"bot":bot}));
+    }
+    assert_eq!(db.query_row("SELECT count(*) FROM turns",[],|r| r.get::<_,i64>(0)).unwrap(),1);
     service.abort();
     std::fs::remove_file(socket).unwrap();
 }

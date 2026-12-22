@@ -154,6 +154,8 @@ function graphSvg(tag,attributes){
 
 function graphRelation(edge) {
   if (edge.derived) return dbLabel("같은 원문", "Shared source");
+  if (edge.relation === "delivered") return dbLabel("답변에 전달", "Delivered to answer");
+  if (edge.relation === "cited") return dbLabel("답변에서 인용", "Cited in answer");
   if (edge.relation === "next_turn") return dbLabel("다음 턴", "Next turn");
   if (edge.relation === "resumes") return dbLabel("작업 재개", "Resumes work");
   return edge.relation;
@@ -402,7 +404,7 @@ function renderOriginalGraph(parent, originals, relations) {
       element("strong", dbLabel("그래프 조회 시점 점수", "Score at graph load") + " " + stats.score.toFixed(5) + " · " + retentionStatus(stats.score)),
       element("p", dbLabel("마지막 사용 또는 생성 후 일수", "Days since use or creation") + " " + stats.days.toFixed(1)
         + " · " + dbLabel("사용 횟수", "Uses") + " " + stats.uses + "/" + stats.peak
-        + " · " + dbLabel("차수", "Degree") + " " + stats.degree
+        + " · " + dbLabel("작업 재개 연결 수", "Work resumption links") + " " + stats.degree
         + " · " + dbLabel("생성 후 턴", "Turns since creation") + " " + stats.age)
     ] : [];
     const body = element("section");
@@ -424,7 +426,15 @@ function renderOriginalGraph(parent, originals, relations) {
         open.disabled = false;
       }
     });
-    source.replaceChildren(...summary, open, body);
+    const inputs = edges.filter(edge => edge.dst === key && ["delivered", "cited"].includes(edge.relation));
+    const reads = element("div");
+    reads.append(element("strong", dbLabel("이 답변에 전달된 원문", "Sources delivered to this answer")));
+    if (!inputs.length) reads.append(element("p", dbLabel("기록된 연결이 없습니다.", "No recorded links.")));
+    for (const edge of inputs) {
+      const label = "#" + edge.src + (edge.relation === "cited" ? dbLabel(" · 인용", " · cited") : "");
+      reads.append(button(label, () => select(edge.src)));
+    }
+    source.replaceChildren(...summary, reads, open, body);
   }
 
   const defs = graphSvg("defs", {});
@@ -445,6 +455,8 @@ function renderOriginalGraph(parent, originals, relations) {
     const from = positions.get(edge.src), to = positions.get(edge.dst);
     const line = graphSvg("line", {x1: from.x, y1: from.y, x2: to.x, y2: to.y,
       class: "original-edge", "marker-end": "url(#original-arrow)"});
+    if (edge.relation === "delivered") line.setAttribute("stroke-dasharray", "4 3");
+    if (edge.relation === "cited") line.setAttribute("stroke-dasharray", "8 2");
     const title = graphSvg("title", {});
     title.textContent = `#${edge.src} → #${edge.dst} · ${graphRelation(edge)}`;
     line.append(title);

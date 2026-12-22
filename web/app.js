@@ -9,6 +9,14 @@ const english = new Map(Object.entries({
   "답변 복사": "Copy answer",
   "복사했습니다.": "Copied.",
   "복사하지 못했습니다. 브라우저의 클립보드 권한을 확인하세요.": "Could not copy. Check your browser's clipboard permissions.",
+  "둠 말투": "Doom reply style", "말투 저장됨": "Reply style saved",
+  "친근한 반말로 짧게": "Casual, friendly and brief", "정중한 존댓말로 간결하게": "Polite and concise",
+  "화면": "Screen", "Mac 화면": "Mac screen", "제어": "Control", "전체 화면": "Full screen",
+  "잠금화면": "Lock screen", "Mac 계정": "Mac account", "암호": "Password", "연결": "Connect",
+  "앱 전환": "Switch apps", "창 전환": "Switch windows", "전체 선택": "Select all",
+  "이전 데스크탑": "Previous desktop", "다음 데스크탑": "Next desktop",
+  "Mac에서 앞 글자 지우기": "Backspace on Mac",
+  "위로 스크롤": "Scroll up", "아래로 스크롤": "Scroll down", "Mac에 입력": "Type on Mac", "입력": "Type",
   "호스트 권한으로 실행": "Run with host permissions",
   "기억·기록": "Memory and records",
   "대화 원문 검색": "Search conversations",
@@ -87,6 +95,8 @@ const english = new Map(Object.entries({
   "Bot과 작업 창을 삭제할까요? DB에 보존한 원문은 계속 조회할 수 있습니다.": "Delete this bot and its workspaces? Preserved source records remain available in the DB.",
   "기록된 모델 요청이 없습니다.": "No model requests recorded.",
   "설정": "Settings",
+  "검색어 확장 깊이": "Keyword expansion depth",
+  "첫 기억 검색에서 근거가 부족할 때, 비슷한 표현으로 다시 찾을 수 있는 횟수입니다.": "How many times Doom may retry a memory search with a related expression.",
   "둠 본체 모델": "Doom model",
   "봇 모델": "Bot model",
   "자동 선택": "Automatic",
@@ -333,6 +343,8 @@ doomPhotoFile.onchange = () => {
 };
 
 function lock() {
+  window.closeMacScreen?.();
+  byId("screen-toggle").hidden = true;
   closeHeaderMenu();
   state.token = "";
   doomPhotoRequest = undefined;
@@ -374,6 +386,9 @@ async function login(token, remember = localStorage.getItem("doom-token") === to
     await refreshMember(); return;
   }
   byId("accounts-button").hidden=false;
+  api("/display/available").then(available => {
+    if (state.token === token) byId("screen-toggle").hidden = !available;
+  }).catch(() => {});
   await loadBots();
   if (state.token !== token) return;
   try {
@@ -696,7 +711,7 @@ function createPane(item) {
       if (session !== state.token) return;
       const targetBot = Number(target?.value) || undefined;
       const previous = pane.transientTurns.filter(turn=>turn.bot===targetBot).slice(-3);
-      const result = await api("/workspaces/" + item.id + "/turns", "POST", { prompt, language, attachments, target_bot:targetBot, history_bot:targetBot, local_history:previous.map(turn=>({question:turn.question,answer:turn.output})), notification_id: notificationId });
+      const result = await api("/workspaces/" + item.id + "/turns", "POST", { prompt, language, attachments, previous_turn:doom ? pane.lastTurn : undefined, target_bot:targetBot, history_bot:targetBot, local_history:previous.map(turn=>({question:turn.question,answer:turn.output})), notification_id: notificationId });
       if (session !== state.token) return;
       window.clearNotificationAttachment?.(notificationId);
       if(typeof result.answer==="string"){
@@ -736,7 +751,87 @@ async function modifyWorkspace(id, action) {
   }
 }
 
-function renderMarkdown(source) {
+function comparisonVisual(source, selected) {
+  let spec;
+  try { spec = JSON.parse(source); } catch { return null; }
+  if (!spec || typeof spec.title !== "string" || !Array.isArray(spec.views) ||
+      !spec.views.length || !spec.views.every(view => view && typeof view.label === "string" &&
+        Array.isArray(view.rows) && view.rows.length && view.rows.every(row => row &&
+          typeof row.label === "string" && (typeof row.value === "string" || Number.isFinite(row.value))))) return null;
+  const card = element("section", "", "comparison-visual");
+  const heading = element("label", spec.title);
+  const select = element("select");
+  spec.views.forEach((view, index) => select.add(new Option(view.label, String(index))));
+  if (selected !== undefined && spec.views[selected]) select.value = selected;
+  heading.append(select);
+  const rows = element("dl");
+  function draw() {
+    const data = spec.views[Number(select.value)].rows;
+    const numeric = data.every(row => Number.isFinite(row.value) && row.value >= 0);
+    const max = numeric ? data.reduce((largest, row) => Math.max(largest, row.value), 0) : 0;
+    rows.replaceChildren();
+    for (const row of data) {
+      const value = element("dd", String(row.value));
+      if (numeric) {
+        const bar = element("span", "", "comparison-bar");
+        bar.style.width = (max ? row.value / max * 100 : 0) + "%";
+        value.append(bar);
+      }
+      rows.append(element("dt", row.label), value);
+    }
+  }
+  select.addEventListener("change", draw);
+  draw();
+  card.append(heading, rows);
+  return card;
+}
+
+const viewerPorts = new WeakMap();
+function viewerTheme(wrapper) {
+  const style = getComputedStyle(wrapper);
+  return ["--text", "--muted", "--accent", "--surface", "--line", "--recess"]
+      .map(key => key + ":" + style.getPropertyValue(key)).join(";")
+      + ";font-family:" + style.fontFamily + ";color-scheme:" + style.colorScheme;
+}
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+  for (const frame of document.querySelectorAll(".inline-viewer iframe")) {
+    viewerPorts.get(frame)?.postMessage(viewerTheme(frame.parentElement));
+  }
+});
+
+function inlineViewer(html) {
+  const wrapper = element("section", "", "inline-viewer");
+  const frame = element("iframe");
+  frame.title = language === "en" ? "Interactive visualization" : "대화형 시각화";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.referrerPolicy = "no-referrer";
+  frame.addEventListener("load", () => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = ({data}) => {
+      if (Number.isFinite(data)) frame.style.height = Math.max(32, Math.min(8192, data)) + "px";
+    };
+    viewerPorts.set(frame, channel.port1);
+    frame.contentWindow.postMessage({html, theme:viewerTheme(wrapper)}, "*", [channel.port2]);
+  }, {once:true});
+  frame.src = "/viewer.html";
+  const controls = element("div", "", "viewer-tools");
+  controls.append(button(language === "en" ? "Expand" : "확대", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else wrapper.requestFullscreen();
+  }), button(language === "en" ? "Save" : "저장", () => {
+    const url = URL.createObjectURL(new Blob([html], {type:"text/html"}));
+    const link = element("a");
+    link.href = url;
+    link.download = "visualization.html";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }));
+  wrapper.append(frame, controls);
+  return wrapper;
+}
+
+function renderMarkdown(source, turnId, selections, viewers = []) {
+  let viewerIndex = 0;
   const root = element("div", "", "message markdown");
   function tableCells(line) {
     let text = line.trim();
@@ -777,7 +872,23 @@ function renderMarkdown(source) {
     const line=lines[i];
     if (/^\s*```/.test(line)) {
       i++; const code=[]; while (i<lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
-      if (i<lines.length) i++; const pre=element("pre"); pre.append(element("code",code.join("\n"))); root.append(pre); continue;
+      const closed = i < lines.length;
+      if (closed) i++;
+      if (closed && line.trim() === "```doom-visual") {
+        const key = String(turnId) + "/" + i;
+        const card = comparisonVisual(code.join("\n"), selections?.get(key));
+        if (card) {
+          card.dataset.visualKey = key;
+          root.append(card);
+          continue;
+        }
+      }
+      const pre=element("pre"); pre.append(element("code",code.join("\n"))); root.append(pre); continue;
+    }
+    if (line.trim() === "[[viewer]]" && viewers[viewerIndex]) {
+      root.append(inlineViewer(viewers[viewerIndex++]));
+      i++;
+      continue;
     }
     if (!line.trim()) { i++; continue; }
     if (line.includes("|") && i + 1 < lines.length) {
@@ -834,6 +945,10 @@ function paintTurns(pane, turns) {
   updatePaneStatus(pane);
   const fragment = document.createDocumentFragment();
   if (!turns.length) fragment.append(element("p", t("보낸 메시지가 여기에 표시됩니다.")));
+  const previousImages = new Map(Array.from(pane.messages.querySelectorAll("[data-generated-image]"),
+    node => [node.lang + node.dataset.generatedImage, node]));
+  const selections = new Map(Array.from(pane.messages.querySelectorAll("[data-visual-key]"),
+    card => [card.dataset.visualKey, card.querySelector("select").value]));
   for (const turn of turns) {
     const user=element("div", turn.prompt, "message user");
     for(const file of turn.attachments||[])user.append(button(file.name,()=>downloadFile(file)));
@@ -846,15 +961,21 @@ function paintTurns(pane, turns) {
       fragment.append(warning);
     }
     if(turn.status==="queued")fragment.append(element("small",language==="en"?"Waiting for an earlier task":"앞선 작업이 끝나기를 기다리는 중","state"));
-    if (turn.output) {
-      const reply = addCopyButton(renderMarkdown(turn.output), turn.output, "답변 복사");
+    if (turn.output || turn.images?.length) {
+      const message = renderMarkdown(turn.output || "", turn.id, selections, turn.viewers);
+      for (const file of turn.images || []) {
+        message.append(previousImages.get(language + file.id) || generatedImage(file));
+      }
+      const reply = addCopyButton(message, turn.output, "답변 복사");
       if (pane.workspace === -1) {
         const avatar = element("img", "", "doom-reply-face");
         avatar.dataset.doomPhoto = "";
         avatar.src = doomPhotoUrl || "/doom-face.svg";
-        avatar.alt = "Doom";
+        avatar.alt = "";
         const row = element("div", "", "doom-reply");
-        row.append(avatar, reply);
+        const author = element("div", "", "reply-author");
+        author.append(avatar, element("strong", "Doom"));
+        row.append(author, reply);
         fragment.append(row);
       } else {
         fragment.append(reply);
@@ -900,18 +1021,51 @@ function modelOptions(select, options, current, fallback) {
   select.value = current || "";
 }
 
+const toneForm = byId("doom-tone-form");
+async function loadDoomTone() {
+  const token = state.token;
+  const input = toneForm.elements.tone;
+  const button = toneForm.querySelector("button");
+  const status = toneForm.querySelector("[role=status]");
+  input.disabled = button.disabled = true;
+  status.textContent = "";
+  byId("doom-tones").replaceChildren(...["친근한 반말로 짧게", "정중한 존댓말로 간결하게"].map(label => {
+    const option = document.createElement("option");
+    option.value = t(label);
+    return option;
+  }));
+  try {
+    const {tone} = await api("/settings/tone");
+    if (token !== state.token) return;
+    input.value = tone;
+    input.disabled = button.disabled = false;
+  } catch (error) { status.textContent = error.message; }
+}
+byId("language").addEventListener("change", () => {
+  if (!byId("view-settings").hidden) loadDoomTone();
+});
+toneForm.onsubmit = async event => {
+  event.preventDefault();
+  const status = toneForm.querySelector("[role=status]");
+  try {
+    await api("/settings/tone", "PUT", {tone: toneForm.elements.tone.value});
+    status.textContent = t("말투 저장됨");
+  } catch (error) { status.textContent = error.message; }
+};
 async function loadDoomModel() {
+  loadDoomTone();
   const load = ++settingsLoad;
   const form = byId("doom-model-form");
   const status = byId("doom-model-status");
   const button = form.querySelector("button");
-  button.disabled = form.elements.model.disabled = true;
+  button.disabled = form.elements.search_depth.disabled = form.elements.model.disabled = true;
   status.textContent = "";
   try {
     const [settings, catalog] = await Promise.all([api("/settings/model"), api("/models")]);
     if (load !== settingsLoad) return;
+    form.elements.search_depth.value = String(settings.search_depth);
     modelOptions(form.elements.model, catalog.options, settings.model, "Codex 기본 모델");
-    button.disabled = form.elements.model.disabled = false;
+    button.disabled = form.elements.search_depth.disabled = form.elements.model.disabled = false;
     if (!catalog.codex_available) status.textContent = t("Codex 모델 목록을 불러오지 못했습니다.");
   } catch (error) {
     if (load === settingsLoad) status.textContent = error.message;
@@ -924,7 +1078,7 @@ byId("doom-model-form").onsubmit = async event => {
   const button = form.querySelector("button");
   button.disabled = true;
   try {
-    await api("/settings/model", "PUT", {model: form.elements.model.value});
+    await api("/settings/model", "PUT", {model: form.elements.model.value, search_depth: Number(form.elements.search_depth.value)});
     byId("doom-model-status").textContent = t("저장했습니다.");
   } catch (error) {
     byId("doom-model-status").textContent = error.message;

@@ -160,9 +160,24 @@ CREATE TABLE IF NOT EXISTS active_source_reads (
  turn INTEGER REFERENCES turns ON DELETE CASCADE, source INTEGER REFERENCES evidence ON DELETE CASCADE,
  PRIMARY KEY(turn,source)
 );
+-- The answer's evidence can be captured by another trigger in the same statement.
+CREATE TABLE IF NOT EXISTS answer_sources (
+ answer INTEGER NOT NULL REFERENCES evidence(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+ source INTEGER NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+ cited INTEGER NOT NULL,
+ PRIMARY KEY(answer,source)
+);
+CREATE INDEX IF NOT EXISTS answer_sources_by_source ON answer_sources(source);
+CREATE VIEW IF NOT EXISTS original_graph_edges AS
+ SELECT src,dst,relation,source FROM evidence_links
+ UNION ALL
+ SELECT source,answer,CASE WHEN cited THEN 'cited' ELSE 'delivered' END,answer FROM answer_sources;
 DROP TRIGGER IF EXISTS finish_source_reads;
 CREATE TRIGGER finish_source_reads AFTER UPDATE OF status ON turns
 WHEN NEW.status NOT IN ('running','queued') BEGIN
+ INSERT OR IGNORE INTO answer_sources
+ SELECT NEW.id,source,(coalesce(NEW.output,'') || ' ') GLOB ('*#' || source || '[^0-9]*')
+ FROM active_source_reads WHERE turn=NEW.id AND NEW.status='completed' AND source<>NEW.id;
  -- Count a delivered source once if its exact #ID occurs in the completed answer.
  UPDATE source_stats SET uses=uses+1, accessed=unixepoch()
  WHERE NEW.status='completed' AND id IN (
@@ -171,3 +186,13 @@ WHEN NEW.status NOT IN ('running','queued') BEGIN
  );
  DELETE FROM active_source_reads WHERE turn=NEW.id;
 END;
+
+CREATE TABLE IF NOT EXISTS generated_images(
+ id INTEGER PRIMARY KEY, turn INTEGER NOT NULL REFERENCES turns ON DELETE CASCADE,
+ digest BLOB NOT NULL, mime TEXT NOT NULL, original BLOB NOT NULL, UNIQUE(turn,digest)
+);
+
+CREATE TABLE IF NOT EXISTS generated_image_previews(
+ image_id INTEGER PRIMARY KEY REFERENCES generated_images ON DELETE CASCADE,
+ mime TEXT NOT NULL, preview BLOB NOT NULL
+);

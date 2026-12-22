@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><script>
+addEventListener("message", function initialize(event) {
+  if (event.source !== parent || !event.ports[0]) return;
+  removeEventListener("message", initialize);
+  const port = event.ports[0];
+  const {html, theme} = event.data;
+  document.open();
+  for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+    Object.defineProperty(window, key, {value:undefined, configurable:false, writable:false});
+  }
+  document.write(html);
+  document.close();
+  const style = document.createElement("style");
+  const applyTheme = values => style.textContent = ":root{" + values + "} body{margin:0;display:flow-root;font:inherit;color:var(--text);accent-color:var(--accent)} button,input,select{font:inherit} svg,canvas{max-width:100%}";
+  applyTheme(theme);
+  port.onmessage = event => applyTheme(event.data);
+  document.head.prepend(style);
+  new ResizeObserver(() => port.postMessage(Math.ceil(document.body.getBoundingClientRect().bottom))).observe(document.body);
+});
+</script>

@@ -229,7 +229,7 @@ if text.count > limit { print("\n[PDF text truncated at 100,000 characters]") }
         .args(["-e", script])
         .env(
             "CLANG_MODULE_CACHE_PATH",
-            std::env::temp_dir().join("doom-clang-cache"),
+            artifact_root()?.join("cache/clang"),
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

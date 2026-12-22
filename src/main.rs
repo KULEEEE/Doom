@@ -4,8 +4,12 @@ mod console;
 mod local_bot;
 mod live;
 mod mac_control;
+mod screen_share;
+#[cfg(target_os = "macos")]
+mod display;
 mod mcp;
 mod media;
+mod generated_images;
 mod model;
 mod model_settings;
 mod notifications;
@@ -155,11 +159,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+use display::view as display_view;
+#[cfg(not(target_os = "macos"))]
+async fn display_view() -> StatusCode { StatusCode::NOT_FOUND }
+
 fn router(app: Shared) -> Router {
     let api = Router::new()
         .merge(accounts::routes())
         .merge(notifications::routes())
+        .route("/display", post(display_view))
+        .route("/display/locked", get(mac_control::locked))
+        .route("/display/input", post(mac_control::input))
+        .route("/display/available", get(|| async { Json(cfg!(target_os = "macos")) }))
         .route("/doom-profile", get(doom_profile).put(update_doom_profile).layer(DefaultBodyLimit::max(180 * 1024)))
+        .route("/settings/tone", get(model_settings::tone).put(model_settings::update_tone))
         .route("/settings/model", get(model_settings::settings).put(model_settings::update))
         .route("/models", get(model_settings::catalog))
         .route("/bots", get(bots).post(create_bot))
@@ -178,6 +192,8 @@ fn router(app: Shared) -> Router {
         )
         .route("/workspaces/{workspace}/turns/{turn}/stop", post(stop_turn))
         .route("/running", get(media::running))
+        .route("/generated-images/{id}/preview", get(generated_images::preview))
+        .route("/generated-images/{id}", get(generated_images::image))
         .route("/attachments/{id}", get(media::download))
         .route("/usage", get(usage))
         .route(
@@ -229,6 +245,10 @@ fn router(app: Shared) -> Router {
             "/app.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("../web/app.css")) }),
         )
+        .route("/screen-share", get(screen_share::upgrade))
+        .route("/rfb.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/novnc/rfb.js")) }))
+        .route("/display.js", get(|| async { asset("text/javascript; charset=utf-8", include_str!("../web/display.js")) }))
+        .route("/viewer.html", get(|| async { asset("text/html; charset=utf-8", include_str!("../web/viewer.html")) }))
         .route("/api/login", post(web_login))
         .route(
             "/api/logout",
@@ -273,12 +293,18 @@ fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
 }
 
 async fn security_headers(request: Request, next: Next) -> Response {
+    let viewer = request.uri().path() == "/viewer.html";
     let mut response = next.run(request).await;
+    if viewer {
+        response.headers_mut().insert("x-dns-prefetch-control", HeaderValue::from_static("off"));
+    }
     for (name, value) in [
         ("cache-control", "no-store"),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
-        ("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+        ("content-security-policy", if viewer {
+            "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+        } else { "frame-src 'self'; default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }),
     ] {
         response.headers_mut().insert(name, HeaderValue::from_static(value));
     }
@@ -336,7 +362,22 @@ fn derive_password(password: &str, salt: &[u8]) -> [u8; 32] {
     hash
 }
 
-fn create_data_dir(path: &str) -> std::io::Result<()> {
+fn artifact_root() -> Result<std::path::PathBuf, Error> {
+    let data = env::var("DOOM_DATA_DIR").unwrap_or_else(|_| ".doom".into());
+    std::path::absolute(std::path::Path::new(&data).join("artifacts"))
+        .map_err(|_| invalid("Cannot resolve artifact directory"))
+}
+
+fn dated_artifact_dir(kind: &str) -> Result<std::path::PathBuf, Error> {
+    let day: String = Connection::open_in_memory()?.query_row(
+        "SELECT date('now','localtime')", [], |row| row.get(0),
+    )?;
+    let dir = artifact_root()?.join(day).join(kind);
+    create_data_dir(&dir).map_err(|_| invalid("Cannot create artifact directory"))?;
+    Ok(dir)
+}
+
+fn create_data_dir(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -564,7 +605,12 @@ async fn bots(State(app): State<Shared>) -> Api {
     })
 }
 
-async fn create_bot(State(app): State<Shared>, Json(mut bot): Json<Bot>) -> Api {
+async fn create_bot(State(app): State<Shared>, Json(bot): Json<Bot>) -> Api {
+    let (id, key) = register_bot(&app, bot)?;
+    Ok(Json(json!({"id":id,"token":key})))
+}
+
+fn register_bot(app: &Shared, mut bot: Bot) -> Result<(i64, Option<String>), Error> {
     bot.validate()?;
     let mut guard = app.db()?;
     let db = guard.transaction()?;
@@ -584,7 +630,7 @@ async fn create_bot(State(app): State<Shared>, Json(mut bot): Json<Bot>) -> Api 
         None
     };
     db.commit()?;
-    Ok(Json(json!({"id":id,"token":key})))
+    Ok((id, key))
 }
 
 async fn update_bot(
@@ -721,10 +767,10 @@ async fn reopen_workspace(State(app): State<Shared>, Path(id): Path<i64>) -> Api
 
 async fn turns(State(app): State<Shared>, Path(id): Path<i64>) -> Api {
     let db = app.db()?;
-    let Json(mut result) = collect(&db, "SELECT * FROM (SELECT id,prompt,output,status,error,(SELECT json_group_array(json_object('id',a.id,'name',a.name)) FROM attachments a WHERE a.turn=turns.id) AS files,(SELECT group_concat(tool,', ') FROM turn_activity WHERE turn=turns.id) AS activity FROM turns WHERE workspace_id=?1 AND NOT EXISTS(SELECT 1 FROM jobs WHERE turn=turns.id AND scheduled=1 AND (turns.status='running' OR trim(turns.output)='NOTHING')) ORDER BY id DESC LIMIT 50) ORDER BY id", [id], |row| {
+    let Json(mut result) = collect(&db, "SELECT * FROM (SELECT id,prompt,output,status,error,(SELECT json_group_array(json_object('id',a.id,'name',a.name)) FROM attachments a WHERE a.turn=turns.id) AS files,(SELECT group_concat(tool,', ') FROM turn_activity WHERE turn=turns.id) AS activity,(SELECT json_group_array(json_object('id',g.id,'mime',g.mime)) FROM generated_images g WHERE g.turn=turns.id) AS images,(SELECT json_group_array(html) FROM (SELECT html FROM turn_viewers WHERE turn=turns.id ORDER BY id)) FROM turns WHERE workspace_id=?1 AND NOT EXISTS(SELECT 1 FROM jobs WHERE turn=turns.id AND scheduled=1 AND (turns.status='running' OR trim(turns.output)='NOTHING')) ORDER BY id DESC LIMIT 50) ORDER BY id", [id], |row| {
         Ok(json!({"id":row.get::<_,i64>(0)?, "prompt":row.get::<_,String>(1)?,
                   "output":row.get::<_,String>(2)?, "status":row.get::<_,String>(3)?,
-                  "activity":row.get::<_,Option<String>>(6)?, "attachments":serde_json::from_str::<Value>(&row.get::<_,String>(5)?).unwrap_or_default(), "error":row.get::<_,Option<String>>(4)?}))
+                  "viewers":serde_json::from_str::<Value>(&row.get::<_,String>(8)?).unwrap_or_default(), "images":serde_json::from_str::<Value>(&row.get::<_,String>(7)?).unwrap_or_default(), "activity":row.get::<_,Option<String>>(6)?, "attachments":serde_json::from_str::<Value>(&row.get::<_,String>(5)?).unwrap_or_default(), "error":row.get::<_,Option<String>>(4)?}))
     })?;
     drop(db);
     if let Some(items) = result.as_array_mut() {
@@ -759,6 +805,7 @@ struct LocalExchange {
 
 #[derive(Deserialize)]
 struct Prompt {
+    previous_turn: Option<i64>,
     target_bot: Option<i64>,
     history_bot: Option<i64>,
     local_history: Option<Vec<LocalExchange>>,
@@ -773,7 +820,7 @@ async fn create_turn(
     axum::Extension(accounts::Identity(account)): axum::Extension<accounts::Identity>,
     State(app): State<Shared>,
     Path(id): Path<i64>,
-    Json(input): Json<Prompt>,
+    Json(mut input): Json<Prompt>,
 ) -> Result<Response, Error> {
     let reply_language = match input.language.as_deref() {
         Some("en") => "English",
@@ -788,9 +835,8 @@ async fn create_turn(
         return Err(invalid("메시지는 1~12,000자로 입력하세요"));
     }
     if id == -1 && account == 1 && input.notification_id.is_none() {
-        let destination = local_bot::destination(&*app.db()?, &input)?;
+        let destination = local_bot::destination(&*app.db()?, &mut input)?;
         if let Some((bot, settings)) = destination {
-            let mut input = input;
             if input.history_bot != Some(bot) {
                 input.local_history = None;
             }
@@ -813,7 +859,7 @@ async fn create_turn(
         tokio::task::spawn_blocking(move || media::Message::prepare("", input.attachments))
             .await
             .map_err(|_| invalid("첨부 파일을 처리하지 못했습니다"))??;
-    message.text = prompt;
+    message.text = input.prompt.trim();
     message.notification = input.notification_id;
     let metadata_only = message.metadata_only();
     let turn_id = orchestration::launch_web(&app, id, message, reply_language, account)?;
