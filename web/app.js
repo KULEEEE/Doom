@@ -431,6 +431,20 @@ async function loadBots(preferred = state.bot?.id) {
   await selectBot(bot);
 }
 
+// iOS can shrink the visual viewport without changing dvh when the keyboard opens.
+function fitBotKeyboard() {
+  const view = byId("view-bots");
+  const viewport = window.visualViewport;
+  const typing = viewport && viewport.scale === 1 && viewport.height < innerHeight - 100
+    && view.querySelector(".compose textarea:focus");
+  view.classList.toggle("typing", Boolean(typing));
+  if (typing) document.body.style.setProperty("--bot-height", viewport.height + "px");
+  else document.body.style.removeProperty("--bot-height");
+}
+window.visualViewport?.addEventListener("resize", fitBotKeyboard);
+byId("view-bots").addEventListener("focusin", fitBotKeyboard);
+byId("view-bots").addEventListener("focusout", () => requestAnimationFrame(fitBotKeyboard));
+
 const mainViews = ["doom", "bots", "tower", "vault", "settings"];
 function addressView() {
   const view = location.hash.slice(1);
@@ -1809,8 +1823,9 @@ function vaultCard(file) {
     syncVaultSelection();
   });
   tile.title = file.name;
-  const frame = element("doom-image", "", "vault-tile");
+  const frame = element(file.kind === "video" ? "doom-poster" : "doom-image", "", "vault-tile");
   const caption = element("span", file.name, "vault-caption");
+  tile.setAttribute("aria-label", file.name);
   tile.append(frame, caption);
   if (file.preview) {
     const image = element("img");
@@ -1831,6 +1846,8 @@ function vaultCard(file) {
       : '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 2h13l7 7v21H6zM19 2v8h7M11 16h10m-10 5h7"/></svg>';
     const ext = file.name.match(/\.([a-z0-9]{1,10})$/i)?.[1];
     frame.append(element("span", ext || t(video ? "영상" : "기타 파일")));
+    const type = attachmentVideoType(file);
+    if (type && file.size <= 24 * 1024 * 1024) frame.posterSource = {path:file.original, type};
   }
   return tile;
 }
