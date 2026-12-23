@@ -529,7 +529,8 @@ body { min-height: 100dvh; background: var(--canvas); }
   gap: .6rem;
   margin-bottom: 1.25rem;
 }
-body:has(#app:not([hidden]) #view-doom:not([hidden])) {
+/* Keep the signed-in workspace palette independent of the active tab. */
+:root:has(#app:not([hidden])) {
   color-scheme: dark;
   --desk: #0e1617;
   --rail: #10201e;
@@ -543,8 +544,10 @@ body:has(#app:not([hidden]) #view-doom:not([hidden])) {
   --on-accent: #10281c;
   --muted: #b9ccc3;
   --silver: #c3e8d9;
-  color: var(--text);
-  background: radial-gradient(ellipse at 85% 0%, #1a302b, transparent 58%), var(--desk);
+  --field-edge: #809f91;
+  --glass: rgb(25 41 36 / 84%);
+  --glass-highlight: rgb(195 232 217 / 12%);
+  --canvas: radial-gradient(ellipse at 85% 0%, #1a302b, transparent 58%), var(--desk);
 }
 .doom-profile h1, .brand span {
   font-family: Georgia, 'Times New Roman', serif;

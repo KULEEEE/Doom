@@ -8,7 +8,7 @@ Doom is a self-hosted workspace for Codex agents. Give several bots different jo
 
 ![Doom delegates an invite test and a writing task, shows both bots in the control room, then returns their findings below a newer conversation.](docs/images/doom-en.gif)
 
-*Captured from the development UI with sample data. Multi-bot reports and the Library require the development build.*
+*Captured with sample data. Multi-bot reports and the Library are included in [Doom v1.0.0](https://github.com/KULEEEE/Doom/releases/tag/v1.0.0).*
 
 ## Two bots. One loose end.
 
