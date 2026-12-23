@@ -20,6 +20,20 @@ While they work, ask why the team chose a 24-hour expiry. If you saved that deci
 
 When the bots finish, the test result and the proposed copy arrive together at the bottom of the chat. Click the quoted request to jump back. Expand **Original bot replies** to inspect each report.
 
+## The source graph behind Doom’s memory
+
+> Why 24 hours? Read the order that settled it.
+
+Suppose turn **#42** says, “If an invite leaks, it should stop working within a day.” Weeks later, you ask why in **#87**. Open #87 in **Source graph**. If Doom sent #42 to the model, select it under **Sources delivered to this answer** to read the original question and reply.
+
+| Link | What Doom records |
+|---|---|
+| Conversation order | Each question and reply forms one SQLite record. Doom links consecutive turns in the same workspace. |
+| Resumed work | Start a request with `Resume turn 42` in that workspace. Doom links the new turn directly to #42 across intervening conversations. |
+| Delivery and citation | A source sent to the model is marked **Delivered to answer**. If the completed reply also contains `#42`, the link is marked **Cited in answer**. |
+
+A citation records an ID match. Open the source to check the claim. Save a rule such as “Invites expire after 24 hours” with its source, then inspect the link in **Memory graph**. Retention rules can remove older source records.
+
 ## Quick start
 
 Install Rust with Cargo and the Codex CLI. From a local terminal, run:
@@ -31,6 +45,8 @@ codex login
 cargo run -- account-setup
 cargo run
 ```
+
+**Model choice.** Doom uses the Codex CLI to run agents. You can also offer Claude, Gemini and local LLMs through a gateway or server that supports streaming `POST /responses`. Memory lookup and delegation require tool calling. Set the provider’s `BASE_URL` and `MODELS` before startup, for example `DOOM_LOCAL_BASE_URL` and `DOOM_LOCAL_MODELS`.
 
 Create the first administrator account with a password of at least 12 characters while the server is stopped. Open [Doom on localhost](http://127.0.0.1:4317) and sign in.
 
