@@ -40,6 +40,17 @@ Now open **Source graph** and select **#87**, the later answer. Doom sent the mo
 
 A citation means the reply contains the source ID. Check the original to verify the claim. Retention rules may remove older records.
 
+### Research behind Doom’s memory
+
+These papers informed specific choices in Doom’s SQLite implementation. Doom makes no claim to reproduce the full algorithms or benchmark results.
+
+| Paper | How Doom applies the idea |
+| --- | --- |
+| [Memory OS of AI Agent](https://arxiv.org/abs/2506.06326) | Doom supplies mandatory rules and recent exchanges first. It searches older records on demand. |
+| [HippoRAG](https://arxiv.org/abs/2405.14831) | With relationship expansion enabled, search follows one link from a matching source and lists work resumption links first. |
+| [SYNAPSE](https://arxiv.org/abs/2601.02744v3) | Each question and reply forms one node. Consecutive exchanges in the same workspace are linked. |
+| [Selective Forgetting](https://arxiv.org/abs/2608.28978) | Doom scores each source using recency, citation count, work resumption links and the number of subsequent turns. |
+
 ## Quick start
 
 Install Rust with Cargo and the Codex CLI. From a local terminal, run:
