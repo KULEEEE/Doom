@@ -4,11 +4,11 @@
 
 > Give the order once. I’ll bring back the reports.
 
-Doom is a self-hosted workspace for Codex agents. Give several bots different jobs in one chat, ask another question while they work, and get a single report tied to your original request.
+Doom is a self-hosted workspace for Codex agents. **Delegate work in one chat and trace an answer back to the conversation that shaped it.**
 
 ![Doom delegates an invite test and a writing task, shows both bots in the control room, then returns their findings below a newer conversation.](docs/images/doom-en.gif)
 
-*Captured with sample data. Multi-bot reports and the Library are included in [Doom v1.0.0](https://github.com/KULEEEE/Doom/releases/tag/v1.0.0).*
+*Current web UI with sample data. Watch the assignment, control room, follow-up question, source graph and combined report.*
 
 ## Two bots. One loose end.
 
@@ -24,7 +24,13 @@ When the bots finish, the test result and the proposed copy arrive together at t
 
 > Why 24 hours? Read the order that settled it.
 
-Suppose turn **#42** says, “If an invite leaks, it should stop working within a day.” Weeks later, you ask why in **#87**. Open #87 in **Source graph**. If Doom sent #42 to the model, select it under **Sources delivered to this answer** to read the original question and reply.
+Open **Memory and records → Memory graph**. Select **Invite expiry** to see the 24-hour rule and its source, **#42**.
+
+![Invite expiry rule with a link to source 42](docs/images/memory-en.png)
+
+Now open **Source graph** and select **#87**, the later answer. Doom sent the model both #42 and #43. Only **#42** appears in the answer. Select **#42 · cited**, then **Open source #42** to read the [original exchange](docs/images/original-en.png).
+
+![Answer 87 cites 42 and also received 43](docs/images/sources-en.png)
 
 | Link | What Doom records |
 |---|---|
@@ -32,7 +38,7 @@ Suppose turn **#42** says, “If an invite leaks, it should stop working within 
 | Resumed work | Start a request with `Resume turn 42` in that workspace. Doom links the new turn directly to #42 across intervening conversations. |
 | Delivery and citation | A source sent to the model is marked **Delivered to answer**. If the completed reply also contains `#42`, the link is marked **Cited in answer**. |
 
-A citation records an ID match. Open the source to check the claim. Save a rule such as “Invites expire after 24 hours” with its source, then inspect the link in **Memory graph**. Retention rules can remove older source records.
+A citation means the reply contains the source ID. Check the original to verify the claim. Retention rules may remove older records.
 
 ## Quick start
 

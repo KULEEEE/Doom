@@ -2,15 +2,25 @@
 
 [English](README.md) · [한국어](README.ko.md) · [简体中文](README.zh-CN.md)
 
-**Doom 是在 Mac 上运行的本地 Codex 框架。它管理子智能体的工作会话，并把项目决策及其所依据的对话原文保存在本机的 SQLite 数据库中。**
+> 一声令下，众将复命。
 
-“上次暂停的图谱开发后来做完了吗？” Doom 可以找到工作中断时的对话，沿着“恢复工作”关系找到后续记录，回答后来实现了哪些功能、做过哪些验证。管理员可以在图谱中打开两条记录，直接核对当时的提问和回答。
+Doom 是自托管的多机器人工作台。让开发机器人测试过期邀请，让文档机器人写提示语。趁它们工作时，问一句“为什么有效期是 24 小时？”你可以沿着回答找到当初的决策，随后在聊天底部收到汇总报告。
+
+![从分派任务到核对原文和接收报告，英文界面演示](docs/images/doom-en.gif)
+
+*使用当前英文界面和示例数据录制。*
 
 ## 原文记忆图谱
 
 > 为什么是 24 小时？去看当时的命令。
 
-假设第 **#42** 轮决定“邀请链接即使泄露，也要在一天内失效”。几周后，你在 **#87** 追问原因。打开 **Source graph** 中的 #87，如果 Doom 将 #42 发送给了模型，就能在 **Sources delivered to this answer** 中点开 #42，核对当时的提问和回答。
+在 **Memory and records → Memory graph** 中选择 **Invite expiry**，即可看到 24 小时规则及其依据 **#42**。
+
+![邀请有效期规则和原文 42](docs/images/memory-en.png)
+
+在 **Source graph** 中选择后来的回答 **#87**。模型收到了 #42 和 #43，但回答只引用了 #42。依次点击 **#42 · cited → Open source #42** 查看[当时的问答](docs/images/original-en.png)。
+
+![回答 87 引用了 42，同时收到了 43](docs/images/sources-en.png)
 
 | 连接 | 记录方式 |
 |---|---|
@@ -19,14 +29,6 @@
 | 传递和引用 | 发送给模型的原文标为 **Delivered to answer**。如果最终回答还写出了 `#42`，则标为 **Cited in answer**。 |
 
 引用标记只说明编号匹配。请打开原文核实依据。把“邀请链接 24 小时后失效”这条规则关联到原文后，可以在 **Memory graph** 中查看关联。旧原文可能会按保留策略清理。
-
-![Doom 英文对话示例：记录项目决策及其原因](docs/images/doom-chat.png)
-
-数据库管理和创建机器人的示意图。
-
-![数据库管理示意图](docs/images/database-illustration.png)
-
-![创建机器人示意图](docs/images/bot-illustration.png)
 
 ## Doom 所说的 Harness 2.0
 
