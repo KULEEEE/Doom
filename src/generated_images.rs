@@ -108,12 +108,12 @@ pub async fn preview(State(app): State<Shared>, Path(id): Path<i64>) -> Result<R
         {
             return Ok(image_response(&mime, bytes));
         }
-        let (mime, original): (String, Vec<u8>) = app
+        let (mime, original, digest): (String, Vec<u8>, Vec<u8>) = app
             .db()?
             .query_row(
-                "SELECT mime,original FROM generated_images WHERE id=?",
+                "SELECT mime,original,digest FROM generated_images WHERE id=?",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or_else(missing)?;
@@ -121,8 +121,8 @@ pub async fn preview(State(app): State<Shared>, Path(id): Path<i64>) -> Result<R
             return Ok(image_response(&mime, original));
         };
         app.db()?.execute(
-            "INSERT OR IGNORE INTO generated_image_previews(image_id,mime,preview) VALUES(?,?,?)",
-            params![id, format, &bytes],
+            "INSERT OR IGNORE INTO generated_image_previews(image_id,mime,preview) SELECT id,?,? FROM generated_images WHERE id=? AND digest=?",
+            params![format, &bytes, id, digest],
         )?;
         Ok(image_response(format, bytes))
     })

@@ -8,7 +8,7 @@ pub fn registered(db: &Connection, bot: i64) -> Result<bool, Error> {
     )?)
 }
 
-type Settings = (String, String, String);
+type Settings = (String, String, String, Vec<Value>);
 
 // Only direct requests, never a bare mention or a quoted instruction.
 fn direct_request(prompt: &str, name: &str) -> Option<bool> {
@@ -110,7 +110,7 @@ pub fn destination(db: &Connection, input: &mut Prompt) -> Result<Option<(i64, S
             if selected.is_some() {
                 return Err(invalid("담당 봇을 선택해 주세요"));
             }
-            selected = Some((id, (row.get(2)?, row.get(3)?, row.get(4)?)));
+            selected = Some((id, (row.get(2)?, row.get(3)?, row.get(4)?, model_settings::tools(db, id)?)));
         }
     }
     if selected.is_none() && input.target_bot.is_some() {
@@ -151,7 +151,7 @@ pub async fn forward(
 #[cfg(unix)]
 pub async fn forward(
     bot: i64,
-    (socket, role, persona): Settings,
+    (socket, role, persona, tools): Settings,
     input: Prompt,
     language: &str,
 ) -> Result<Response, Error> {
@@ -161,6 +161,11 @@ pub async fn forward(
             "로컬 봇에 연결하지 못했습니다",
         )
     };
+    let mut payload = json!({"role":role,"persona":persona,"language":language,
+        "prompt":input.prompt,"attachments":input.attachments,"history":input.local_history});
+    if !tools.is_empty() {
+        payload["ai_tools"] = json!(tools);
+    }
     let response = reqwest::Client::builder()
         .unix_socket(std::path::PathBuf::from(socket))
         .no_proxy()
@@ -169,8 +174,7 @@ pub async fn forward(
         .build()
         .map_err(|_| unavailable())?
         .post("http://localhost/turns")
-        .json(&json!({"role":role,"persona":persona,"language":language,
-            "prompt":input.prompt,"attachments":input.attachments,"history":input.local_history}))
+        .json(&payload)
         .send()
         .await
         .map_err(|_| unavailable())?;

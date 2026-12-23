@@ -25,6 +25,7 @@
   }
   const share = byId("screen-share"), loginForm = byId("screen-auth");
   const lockView = byId("screen-lock-view");
+  const retry = byId("screen-retry");
   let socket, viewer;
   function close() {
     active?.abort();
@@ -36,7 +37,7 @@
     socket?.close();
     socket = null;
     share.replaceChildren();
-    share.hidden = loginForm.hidden = true;
+    share.hidden = loginForm.hidden = retry.hidden = true;
     loginForm.reset();
     stage.hidden = control.hidden = lockView.hidden = false;
     peer?.close();
@@ -141,7 +142,7 @@
     loginForm.hidden = true;
     status("인증 중…", "Signing in…");
   };
-  lockView.onclick = async () => {
+  retry.onclick = lockView.onclick = async () => {
     const expanded = panel.classList.contains("expanded");
     close();
     const {signal} = active = new AbortController();
@@ -153,7 +154,12 @@
     function failed(ko, en) {
       if (signal.aborted) return;
       close();
-      notice(language === "en" ? en : ko);
+      active = new AbortController();
+      panel.hidden = retry.hidden = false;
+      stage.hidden = control.hidden = lockView.hidden = true;
+      toggle.setAttribute("aria-expanded", "true");
+      if (expanded) expand.click();
+      status(ko, en);
     }
     const disconnected = () => failed("Mac 화면 공유 연결이 종료됐습니다. 계정과 접근 권한을 확인하세요.",
       "Mac Screen Sharing disconnected. Check the account and access permissions.");
@@ -227,11 +233,8 @@
         await fallback(signal);
       } catch (error) {
         if (signal.aborted) return;
-        if (error.message.includes("Screen Recording")) {
-          close();
-          notice(language === "en" ? "Allow Screen Recording on the Mac." : "Mac에서 화면 기록 권한을 허용하세요.");
-          return;
-        }
+        // Screen Sharing authenticates separately using the Mac account.
+        if (error.message.includes("Screen Recording")) return lockView.onclick();
       }
       if (signal.aborted) return;
       image.hidden = true;

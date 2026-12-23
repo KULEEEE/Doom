@@ -108,32 +108,157 @@ customElements.define("doom-image", class extends HTMLElement {
   }
 });
 
-function generatedImage(file) {
-  const figure = element("doom-image", "", "generated-image");
-  figure.dataset.generatedImage = String(file.id);
-  figure.lang = language;
+const rasterAttachment = /^(?:image\/(?:jpeg|png|gif|webp|avif|heic|heif|bmp|x-icon|vnd\.microsoft\.icon))$/i;
+
+function attachmentImagePath(file) {
+  const extension = file.name.split(".").pop().toLowerCase();
+  if (rasterAttachment.test(file.mime) ||
+      (file.name.includes(".") && /^(?:jpe?g|png|gif|webp|avif|hei[cf]|bmp|ico)$/.test(extension))) {
+    return "/api/attachments/" + file.id + "/image";
+  }
+  return null;
+}
+
+async function fetchChatMedia(path, signal) {
+  const response = await fetch(path, {headers: {Authorization: "Bearer " + state.token}, signal});
+  if (!response.ok) throw new Error();
+  return response.blob();
+}
+
+function openChatImage(path, label, trigger) {
+  const dialog = element("dialog", "", "image-overlay");
+  dialog.setAttribute("aria-label", label);
+  const controller = new AbortController();
   const image = element("img");
-  image.alt = language === "en" ? "Generated image" : "생성한 이미지";
-  const path = "/api/generated-images/" + file.id;
-  const name = "doom-" + file.id + "." + file.mime.split("/")[1];
-  const download = button(language === "en" ? "Download original" : "원본 다운로드",
-    () => downloadFile({name}, path));
-  const status = element("small", language === "en" ? "Loading preview…" : "미리보기 불러오는 중…");
+  image.alt = label;
   image.hidden = true;
-  image.onload = () => { image.hidden = false; status.remove(); };
-  image.onerror = () => { status.textContent = t("파일을 읽지 못했습니다."); };
-  figure.append(status, image, download);
-  fetch(path + "/preview", {headers: {Authorization: "Bearer " + state.token}})
-    .then(response => {
-      if (!response.ok) throw new Error();
-      return response.blob();
-    })
-    .then(blob => {
+  const status = element("p", language === "en" ? "Loading image…" : "이미지 불러오는 중…");
+  status.setAttribute("role", "status");
+  const viewport = element("div", "", "image-overlay-viewport");
+  viewport.tabIndex = 0;
+  const fullSize = language === "en" ? "Actual size" : "원본 크기";
+  const fit = language === "en" ? "Fit to screen" : "화면에 맞추기";
+  const zoom = button(fullSize, () => {
+    const actual = viewport.classList.toggle("actual-size");
+    zoom.textContent = actual ? fit : fullSize;
+    if (!actual) viewport.scrollTo(0, 0);
+  });
+  zoom.disabled = true;
+  const close = button(t("닫기"), () => dialog.close());
+  close.autofocus = true;
+  const controls = element("div", "", "image-overlay-controls");
+  controls.append(zoom, close);
+  viewport.append(status, image);
+  dialog.append(controls, viewport);
+  dialog.addEventListener("click", event => {
+    if (event.target === dialog) dialog.close();
+  });
+  let url;
+  dialog.addEventListener("close", () => {
+    controller.abort();
+    if (url) URL.revokeObjectURL(url);
+    dialog.remove();
+    if (trigger.isConnected) trigger.focus({preventScroll:true});
+  }, {once:true});
+  document.body.append(dialog);
+  dialog.showModal();
+  image.onload = () => { status.remove(); image.hidden = false; zoom.disabled = false; };
+  const showError = () => { status.textContent = t("파일을 읽지 못했습니다."); };
+  image.onerror = showError;
+  fetchChatMedia(path, controller.signal).then(blob => {
+    if (!dialog.open) return;
+    url = URL.createObjectURL(blob);
+    image.src = url;
+  }).catch(error => {
+    if (error.name !== "AbortError") showError();
+  });
+}
+
+function chatImage(key, label, original, preview, download) {
+  const figure = element("doom-image", "", "chat-image");
+  figure.dataset.chatImage = key;
+  const image = element("img");
+  image.alt = label;
+  const expand = button("", () => openChatImage(original, label, expand));
+  expand.className = "chat-image-expand";
+  expand.hidden = true;
+  expand.setAttribute("aria-label", language === "en" ? "View image: " + label : "이미지 크게 보기: " + label);
+  expand.append(image);
+  const status = element("small", language === "en" ? "Loading preview…" : "미리보기 불러오는 중…");
+  image.onload = () => { expand.hidden = false; status.remove(); };
+  const showError = () => { status.textContent = t("파일을 읽지 못했습니다."); };
+  image.onerror = showError;
+  figure.append(status, expand, download);
+  fetchChatMedia(preview).then(blob => {
+    if (!figure.isConnected) return;
+    figure.imageUrl = URL.createObjectURL(blob);
+    image.src = figure.imageUrl;
+  }).catch(showError);
+  return figure;
+}
+
+function attachmentVideoType(file) {
+  const extension = file.name.match(/\.(mp4|m4v|mov|webm)$/i)?.[1].toLowerCase();
+  if (extension === "mp4" || extension === "m4v") return "video/mp4";
+  if (extension === "mov") return "video/quicktime";
+  if (extension === "webm") return "video/webm";
+  if (file.mime === "video/x-m4v") return "video/mp4";
+  return ["video/mp4", "video/quicktime", "video/webm"].includes(file.mime) ? file.mime : null;
+}
+
+customElements.define("doom-video", class extends HTMLElement {
+  disconnectedCallback() {
+    // Chat refreshes move existing players into the new fragment.
+    queueMicrotask(() => {
+      if (this.isConnected) return;
+      this.controller?.abort();
+      this.querySelector("video")?.pause();
+      if (this.videoUrl) URL.revokeObjectURL(this.videoUrl);
+    });
+  }
+});
+
+function chatVideo(file, type) {
+  const figure = element("doom-video", "", "chat-video");
+  figure.dataset.chatVideo = file.id;
+  const video = element("video");
+  video.controls = true;
+  video.playsInline = true;
+  video.hidden = true;
+  video.setAttribute("aria-label", file.name);
+  const status = element("small");
+  status.setAttribute("role", "status");
+  const play = button("", async () => {
+    play.disabled = true;
+    status.textContent = "";
+    figure.localize();
+    figure.controller = new AbortController();
+    try {
+      const blob = await fetchChatMedia("/api/attachments/" + file.id, figure.controller.signal);
       if (!figure.isConnected) return;
-      figure.imageUrl = URL.createObjectURL(blob);
-      image.src = figure.imageUrl;
-    })
-    .catch(() => { status.textContent = t("파일을 읽지 못했습니다."); });
+      figure.videoUrl = URL.createObjectURL(blob.slice(0, blob.size, type));
+      video.src = figure.videoUrl;
+      video.hidden = false;
+      play.hidden = true;
+      // Safari may require a second tap on its native controls after the fetch.
+      await video.play().catch(() => {});
+    } catch {
+      play.disabled = false;
+      figure.localize();
+      status.textContent = t("파일을 읽지 못했습니다.");
+    }
+  });
+  play.className = "video-play";
+  figure.localize = () => {
+    play.textContent = play.disabled ? t("영상 불러오는 중…") : "▶ " + t("영상 재생");
+    if (video.error) status.textContent = t("재생할 수 없는 영상입니다. 원본을 다운로드하세요.");
+  };
+  video.onerror = () => {
+    video.hidden = true;
+    figure.localize();
+  };
+  figure.localize();
+  figure.append(play, video, status);
   return figure;
 }
 

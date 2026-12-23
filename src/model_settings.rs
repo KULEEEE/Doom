@@ -162,3 +162,59 @@ pub async fn update_tone(State(app): State<Shared>, Json(input): Json<Value>) ->
     app.db()?.execute("INSERT INTO doom_tone VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET tone=excluded.tone", [tone])?;
     Ok(Json(json!({"tone":tone})))
 }
+
+pub fn tools(db: &Connection, bot: i64) -> Result<Vec<Value>, Error> {
+    let mut records = store::rows(db, "SELECT json_object('id',id,'name',name,'kind',kind,'usage',usage,
+        'bots',json((SELECT json_group_array(bot) FROM bot_ai_tools WHERE tool=ai_tools.id)))
+        FROM ai_tools WHERE ?1=0 OR id IN (SELECT tool FROM bot_ai_tools WHERE bot=?1)
+        ORDER BY name", [bot])?;
+    if bot != 0 {
+        for tool in &mut records {
+            if let Some(fields) = tool.as_object_mut() {
+                fields.remove("bots");
+            }
+        }
+    }
+    Ok(records)
+}
+
+pub fn assign_tools(db: &Connection, bot: i64, ids: &[i64]) -> Result<(), Error> {
+    db.execute("DELETE FROM bot_ai_tools WHERE bot=?", [bot])?;
+    for id in ids {
+        if db.execute("INSERT OR IGNORE INTO bot_ai_tools(bot,tool) SELECT ?,id FROM ai_tools WHERE id=?", params![bot,id])? == 0 {
+            return Err(invalid("Unknown or duplicate AI model"));
+        }
+    }
+    Ok(())
+}
+
+pub async fn list_tools(State(app): State<Shared>) -> Api {
+    Ok(Json(json!(tools(&*app.db()?, 0)?)))
+}
+
+pub async fn save_tool(State(app): State<Shared>, Json(input): Json<Value>) -> Api {
+    let name = store::field(&input,"name",120)?;
+    let kind = store::field(&input,"kind",32)?;
+    let usage = store::field(&input,"usage",1000)?;
+    if !matches!(kind, "image" | "video" | "audio" | "analysis" | "other") {
+        return Err(invalid("Unknown category"));
+    }
+    let db = app.db()?;
+    let changed = match input.get("id") {
+        Some(value) => db.execute("UPDATE OR IGNORE ai_tools SET name=?,kind=?,usage=? WHERE id=?",
+            params![name,kind,usage,value.as_i64().ok_or_else(missing)?])?,
+        None => db.execute("INSERT OR IGNORE INTO ai_tools(name,kind,usage) VALUES(?,?,?)",params![name,kind,usage])?,
+    };
+    if changed == 0 {
+        return Err(conflict("모델 이름 중복 또는 삭제됨 / Duplicate or missing model"));
+    }
+    Ok(Json(json!(tools(&db,0)?)))
+}
+
+pub async fn delete_tool(State(app): State<Shared>, Path(id): Path<i64>) -> Api {
+    let db = app.db()?;
+    if db.execute("DELETE FROM ai_tools WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM bot_ai_tools WHERE tool=?1)",[id])? == 0 {
+        return Err(conflict("봇 연결을 먼저 해제하세요 / Unassign this model first"));
+    }
+    Ok(Json(json!(tools(&db,0)?)))
+}

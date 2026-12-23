@@ -9,9 +9,12 @@ mod screen_share;
 mod display;
 mod mcp;
 mod media;
+mod vault;
 mod generated_images;
 mod model;
 mod model_settings;
+mod reply_style;
+mod supervision;
 mod notifications;
 mod orchestration;
 mod store;
@@ -175,6 +178,8 @@ fn router(app: Shared) -> Router {
         .route("/doom-profile", get(doom_profile).put(update_doom_profile).layer(DefaultBodyLimit::max(180 * 1024)))
         .route("/settings/tone", get(model_settings::tone).put(model_settings::update_tone))
         .route("/settings/model", get(model_settings::settings).put(model_settings::update))
+        .route("/ai-tools", get(model_settings::list_tools).post(model_settings::save_tool))
+        .route("/ai-tools/{id}", axum::routing::delete(model_settings::delete_tool))
         .route("/models", get(model_settings::catalog))
         .route("/bots", get(bots).post(create_bot))
         .route("/bots/{id}", put(update_bot).delete(delete_bot))
@@ -191,10 +196,15 @@ fn router(app: Shared) -> Router {
                 .layer(DefaultBodyLimit::max(48 * 1024 * 1024)),
         )
         .route("/workspaces/{workspace}/turns/{turn}/stop", post(stop_turn))
+        .route("/doom/turns/{parent}/reports", get(bot_reports))
         .route("/running", get(media::running))
         .route("/generated-images/{id}/preview", get(generated_images::preview))
         .route("/generated-images/{id}", get(generated_images::image))
+        .route("/vault", get(vault::list))
+        .route("/vault/delete", post(vault::remove_many))
+        .route("/vault/{source}/{turn}/{id}", axum::routing::delete(vault::remove))
         .route("/attachments/{id}", get(media::download))
+        .route("/attachments/{id}/image", get(media::image))
         .route("/usage", get(usage))
         .route(
             "/database",
@@ -558,10 +568,14 @@ struct Bot {
     model: Option<String>,
     model_socket: Option<String>,
     allow_notifications: Option<bool>,
+    ai_tools: Option<Vec<i64>>,
 }
 
 impl Bot {
     fn configure_model(&self, db: &Connection, id: i64) -> Result<(), Error> {
+        if let Some(ids) = &self.ai_tools {
+            model_settings::assign_tools(db, id, ids)?;
+        }
         if let Some(model) = &self.model {
             model_settings::save(db, id, model)?;
         }
@@ -765,22 +779,65 @@ async fn reopen_workspace(State(app): State<Shared>, Path(id): Path<i64>) -> Api
     Ok(Json(json!({"id":id})))
 }
 
+async fn bot_reports(State(app): State<Shared>, Path(parent): Path<i64>) -> Api {
+    let db = app.db()?;
+    collect(&db, "SELECT child.id,b.name,child.status,child.output,child.error
+        FROM turns main JOIN jobs j ON j.parent=main.id
+        JOIN turns child ON child.id=j.turn
+        JOIN workspaces w ON w.id=child.workspace_id JOIN bots b ON b.id=w.bot_id
+        WHERE main.id=? AND main.workspace_id=-1 AND main.status NOT IN ('running','queued')
+        ORDER BY child.id", [parent], |row| {
+        Ok(json!({"id": row.get::<_,i64>(0)?, "name": row.get::<_,String>(1)?,
+            "status": row.get::<_,String>(2)?, "output": row.get::<_,String>(3)?,
+            "error": row.get::<_,Option<String>>(4)?}))
+    })
+}
+
 async fn turns(State(app): State<Shared>, Path(id): Path<i64>) -> Api {
     let db = app.db()?;
-    let Json(mut result) = collect(&db, "SELECT * FROM (SELECT id,prompt,output,status,error,(SELECT json_group_array(json_object('id',a.id,'name',a.name)) FROM attachments a WHERE a.turn=turns.id) AS files,(SELECT group_concat(tool,', ') FROM turn_activity WHERE turn=turns.id) AS activity,(SELECT json_group_array(json_object('id',g.id,'mime',g.mime)) FROM generated_images g WHERE g.turn=turns.id) AS images,(SELECT json_group_array(html) FROM (SELECT html FROM turn_viewers WHERE turn=turns.id ORDER BY id)) FROM turns WHERE workspace_id=?1 AND NOT EXISTS(SELECT 1 FROM jobs WHERE turn=turns.id AND scheduled=1 AND (turns.status='running' OR trim(turns.output)='NOTHING')) ORDER BY id DESC LIMIT 50) ORDER BY id", [id], |row| {
+    let Json(mut result) = collect(&db, "SELECT * FROM (SELECT id,prompt,output,status,error,(SELECT json_group_array(json_object('id',a.id,'name',a.name,'mime',a.mime)) FROM attachments a WHERE a.turn=turns.id AND a.id NOT IN (SELECT attachment FROM reply_files)) AS files,(SELECT group_concat(tool,', ') FROM turn_activity WHERE turn=turns.id) AS activity,(SELECT json_group_array(json_object('id',g.id,'mime',g.mime)) FROM generated_images g WHERE g.turn=turns.id OR
+        (turns.status NOT IN ('running','queued') AND g.turn IN (SELECT turn FROM jobs WHERE parent=turns.id)
+        AND NOT EXISTS (SELECT 1 FROM generated_images own WHERE own.turn=turns.id AND own.digest=g.digest))) AS images,(SELECT json_group_array(html) FROM (SELECT html FROM turn_viewers WHERE turn=turns.id ORDER BY id)),
+        (SELECT json_group_array(json_object('id',a.id,'name',a.name,'mime',a.mime,'size',length(a.original)))
+         FROM attachments a JOIN reply_files f ON f.attachment=a.id
+         WHERE a.turn=turns.id OR (turns.status NOT IN ('running','queued') AND a.turn IN (SELECT turn FROM jobs WHERE parent=turns.id))),
+        CASE WHEN workspace_id=-1 AND status NOT IN ('running','queued')
+             THEN (SELECT count(*) FROM jobs WHERE parent=turns.id) ELSE 0 END,
+        started_at,finished_at
+        FROM turns WHERE workspace_id=?1 AND NOT EXISTS(SELECT 1 FROM jobs WHERE turn=turns.id AND scheduled=1 AND (turns.status='running' OR trim(turns.output)='NOTHING')) ORDER BY (status='running') DESC,
+        CASE WHEN workspace_id=-1 THEN coalesce(finished_at,started_at) END DESC,id DESC LIMIT 50) ORDER BY id", [id], |row| {
         Ok(json!({"id":row.get::<_,i64>(0)?, "prompt":row.get::<_,String>(1)?,
                   "output":row.get::<_,String>(2)?, "status":row.get::<_,String>(3)?,
-                  "viewers":serde_json::from_str::<Value>(&row.get::<_,String>(8)?).unwrap_or_default(), "images":serde_json::from_str::<Value>(&row.get::<_,String>(7)?).unwrap_or_default(), "activity":row.get::<_,Option<String>>(6)?, "attachments":serde_json::from_str::<Value>(&row.get::<_,String>(5)?).unwrap_or_default(), "error":row.get::<_,Option<String>>(4)?}))
+                  "started_at":row.get::<_,String>(11)?, "finished_at":row.get::<_,Option<String>>(12)?, "report_count":row.get::<_,i64>(10)?, "reply_files":serde_json::from_str::<Value>(&row.get::<_,String>(9)?).unwrap_or_default(), "viewers":serde_json::from_str::<Value>(&row.get::<_,String>(8)?).unwrap_or_default(), "images":serde_json::from_str::<Value>(&row.get::<_,String>(7)?).unwrap_or_default(), "activity":row.get::<_,Option<String>>(6)?, "attachments":serde_json::from_str::<Value>(&row.get::<_,String>(5)?).unwrap_or_default(), "error":row.get::<_,Option<String>>(4)?}))
     })?;
+    let active = if id == -1 { supervision::active(&db)? } else { Vec::new() };
+    if !active.is_empty() {
+        if let Some(items) = result.as_array_mut() {
+            for item in items.iter_mut().filter(|item| item["status"] == "running") {
+                let questions: Vec<_> = active.iter()
+                    .filter(|job| job["parent"] == item["id"] && job["question"].is_string())
+                    .map(|job| json!({"turn":job["turn"],"name":job["name"],"question":job["question"]}))
+                    .collect();
+                if !questions.is_empty() {
+                    item["questions"] = json!(questions);
+                }
+            }
+        }
+    }
     drop(db);
     if let Some(items) = result.as_array_mut() {
         for item in items {
-            if item["status"] != "running" {
+            if item["status"] != "running" || item["questions"].is_array() {
                 continue;
             }
             if let Some(idle) = item["id"]
                 .as_i64()
-                .and_then(|turn| console::idle_for(&app, turn))
+                .and_then(|turn| {
+                    let own = console::idle_for(&app, turn)?;
+                    Some(active.iter().filter(|job| job["parent"] == turn)
+                        .filter_map(|job| console::idle_for(&app, job["turn"].as_i64()?))
+                        .fold(own, std::cmp::min))
+                })
             {
                 if idle >= console::STALLED_AFTER {
                     item["idle_ms"] = json!(idle.as_millis() as u64);
@@ -833,6 +890,15 @@ async fn create_turn(
     }
     if (prompt.is_empty() && input.attachments.is_empty()) || prompt.chars().count() > 12000 {
         return Err(invalid("메시지는 1~12,000자로 입력하세요"));
+    }
+    if id == -1 && account == 1 && prompt.starts_with("/reply ") {
+        if !input.attachments.is_empty() || input.notification_id.is_some() {
+            return Err(invalid("Task replies require text only"));
+        }
+        if let Some(turn) = supervision::answer(&mut *app.db()?, prompt, reply_language)? {
+            return Ok(Json(json!({"id":turn})).into_response());
+        }
+        return Err(invalid("Enter a task number and answer"));
     }
     if id == -1 && account == 1 && input.notification_id.is_none() {
         let destination = local_bot::destination(&*app.db()?, &mut input)?;

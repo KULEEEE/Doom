@@ -13,7 +13,7 @@ use tokio::{
 
 pub struct Codex {
     pub(crate) binary: String,
-    model: Option<String>,
+    pub(crate) model: Option<String>,
 }
 
 impl Codex {
@@ -110,7 +110,7 @@ impl Codex {
             if let Some(token) = &task.capability {
                 let exe = env::current_exe().map_err(|_| "Doom executable unavailable")?;
                 command.arg("-c").arg(format!(
-                    "mcp_servers={{doom={{command={},args=[\"mcp\"],required=true,default_tools_approval_mode=\"approve\",enabled_tools=[\"publish_notification\"],env_vars=[\"DOOM_TOOL_ORIGIN\",\"DOOM_TOOL_TOKEN\",\"DOOM_NOTIFY_ONLY\"]}}}}", json!(exe)
+                    "mcp_servers={{doom={{command={},args=[\"mcp\"],required=true,default_tools_approval_mode=\"approve\",enabled_tools=[\"publish_notification\",\"attach_file\",\"task_checkpoint\"],env_vars=[\"DOOM_TOOL_ORIGIN\",\"DOOM_TOOL_TOKEN\",\"DOOM_NOTIFY_ONLY\"]}}}}", json!(exe)
                 )).args(["-c", r#"shell_environment_policy.exclude=["DOOM_TOOL_ORIGIN","DOOM_TOOL_TOKEN","DOOM_NOTIFY_ONLY","DOOM_PROVIDER_KEY"]"#])
                     .env("DOOM_NOTIFY_ONLY","1").env("DOOM_TOOL_ORIGIN",&app.local_origin).env("DOOM_TOOL_TOKEN",token);
             }
@@ -214,43 +214,103 @@ impl Codex {
     }
 }
 
-pub async fn run(app: Shared, task: Invocation) {
+enum NextStep {
+    Finished,
+    Wait,
+    Continue(String),
+}
+
+fn finish_step(
+    app: &Shared, id: i64, elapsed: Duration, text: &str,
+    result: Result<Value, String>,
+) -> Result<NextStep, crate::Error> {
+    let mut db = app.db()?;
+    let tx = db.transaction()?;
+    let (status, error) = match result {
+        Ok(usage) => {
+            tx.execute("UPDATE turns SET
+                input_tokens=coalesce(coalesce(input_tokens,0)+?1,input_tokens),
+                output_tokens=coalesce(coalesce(output_tokens,0)+?2,output_tokens),
+                cached_tokens=coalesce(coalesce(cached_tokens,0)+?3,cached_tokens)
+                WHERE id=?4 AND status='running'",
+                params![usage["input_tokens"].as_i64(), usage["output_tokens"].as_i64(),
+                    usage["cached_input_tokens"].as_i64(), id])?;
+            if let Some(message) = crate::supervision::take(&tx,id)? {
+                tx.commit()?;
+                return Ok(NextStep::Continue(message));
+            }
+            if let Some(question) = crate::supervision::question(text) {
+                if tx.execute("UPDATE task_supervision SET question=? WHERE turn=?", params![question,id])? > 0 {
+                    tx.commit()?;
+                    return Ok(NextStep::Wait);
+                }
+            }
+            ("completed", None)
+        }
+        Err(error) => ("failed", Some(error)),
+    };
+    tx.execute("UPDATE turns SET status=?,error=?,finished_at=CURRENT_TIMESTAMP,duration_ms=?
+        WHERE id=? AND status='running'", params![status,error,elapsed.as_millis() as i64,id])?;
+    tx.commit()?;
+    Ok(NextStep::Finished)
+}
+
+async fn run_steps(app: &Shared, task: &mut Invocation) -> Result<(), crate::Error> {
     let id = task.id;
     let started = Instant::now();
     let mut output_size = 0;
-    let generation = app.provider.generate(&app, &task, |text| {
-        output_size += text.len();
-        if output_size > 256 * 1024 {
-            return Err("응답 크기 제한을 초과했습니다".into());
-        }
-        app.db()
-            .map_err(|_| "저장소 오류")?
-            .execute(
-                "UPDATE turns SET output=output || ?1 WHERE id=?2 AND status='running'",
-                params![text, id],
-            )
-            .map_err(|_| "출력을 저장하지 못했습니다")?;
-        crate::console::progress(&app, id);
-        Ok(())
-    });
-    let result = generation.await;
-    let (status, usage, error) = match result {
-        Ok(usage) => ("completed", usage, None),
-        Err(error) => ("failed", Value::Null, Some(error)),
-    };
-    let update = app.db().and_then(|db| {
-        db.execute(
-            "UPDATE turns SET status=?1,error=?2,finished_at=CURRENT_TIMESTAMP,duration_ms=?3,input_tokens=?4,output_tokens=?5,cached_tokens=?6 WHERE id=?7 AND status='running'",
-            params![status, error, started.elapsed().as_millis() as i64,
-                usage["input_tokens"].as_i64(), usage["output_tokens"].as_i64(),
-                usage["cached_input_tokens"].as_i64(), id],
-        )?;
-        Ok(())
-    });
-    app.controls.lock().unwrap().remove(&id);
-    if update.is_err() {
-        eprintln!("Failed to finalize turn {id}");
+    if let Some(message) = crate::supervision::take(&*app.db()?,id)? {
+        task.context.push(json!({"role":"user","content":message}));
     }
+    loop {
+        let mut step = String::new();
+        let result = app.provider.generate(app, task, |text| {
+            let separator = if output_size > 0 && step.is_empty() { "\n\n" } else { "" };
+            output_size += text.len() + separator.len();
+            if output_size > 256 * 1024 {
+                return Err("응답 크기 제한을 초과했습니다".into());
+            }
+            step.push_str(text);
+            app.db().map_err(|_| "저장소 오류")?.execute(
+                "UPDATE turns SET output=output || ?1 || ?2 WHERE id=?3 AND status='running'",
+                params![separator,text,id],
+            ).map_err(|_| "출력을 저장하지 못했습니다")?;
+            crate::console::progress(app, id);
+            Ok(())
+        }).await;
+        let message = match finish_step(app,id,started.elapsed(),&step,result)? {
+            NextStep::Finished => return Ok(()),
+            NextStep::Continue(message) => message,
+            NextStep::Wait => loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if let Some(message) = crate::supervision::take(&*app.db()?,id)? {
+                    break message;
+                }
+            },
+        };
+        crate::console::progress(app,id);
+        // Ephemeral and visual workers need the preceding exchange explicitly.
+        task.context.push(json!({"role":"assistant","content":step}));
+        task.context.push(json!({"role":"user","content":message}));
+        if task.visual_input.is_empty() && !crate::model_settings::external(task.model.as_deref()) {
+            task.thread = app.db()?.query_row("SELECT cli_id FROM sessions WHERE workspace_id=?",
+                [task.workspace], |row| row.get(0))?;
+            if task.thread.is_some() {
+                task.context.drain(..task.context.len()-1);
+            }
+        }
+    }
+}
+
+pub async fn run(app: Shared, mut task: Invocation) {
+    if let Err(error) = run_steps(&app, &mut task).await {
+        eprintln!("Failed to finalize turn {}: {error:?}",task.id);
+        if let Ok(db) = app.db() {
+            let _ = db.execute("UPDATE turns SET status='failed',error=?,finished_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='running'",params![error.1,task.id]);
+        }
+    }
+    app.controls.lock().unwrap().remove(&task.id);
 }
 
 pub fn tool_activity(app: &Shared, turn: i64, item: &Value, started: bool) -> Result<(), String> {

@@ -2,6 +2,9 @@
 
 const byId = (id) => document.getElementById(id);
 const english = new Map(Object.entries({
+  "보관함":"Library", "파일 종류":"File type", "전체 파일":"All files", "기타 파일":"Other files",
+  "검색":"Search", "새로고침":"Refresh", "더 보기":"Show more", "다운로드":"Download",
+  "파일이 없습니다.":"No files found.", "작업 중":"In progress", "불러오는 중…":"Loading…",
   "메뉴": "Menu",
   "로그인 상태 유지 (30일)": "Keep me signed in (30 days)",
   "복사": "Copy",
@@ -12,7 +15,7 @@ const english = new Map(Object.entries({
   "둠 말투": "Doom reply style", "말투 저장됨": "Reply style saved",
   "친근한 반말로 짧게": "Casual, friendly and brief", "정중한 존댓말로 간결하게": "Polite and concise",
   "화면": "Screen", "Mac 화면": "Mac screen", "제어": "Control", "전체 화면": "Full screen",
-  "잠금화면": "Lock screen", "Mac 계정": "Mac account", "암호": "Password", "연결": "Connect",
+  "다시 연결": "Reconnect", "잠금화면": "Lock screen", "Mac 계정": "Mac account", "암호": "Password", "연결": "Connect",
   "앱 전환": "Switch apps", "창 전환": "Switch windows", "전체 선택": "Select all",
   "이전 데스크탑": "Previous desktop", "다음 데스크탑": "Next desktop",
   "Mac에서 앞 글자 지우기": "Backspace on Mac",
@@ -69,7 +72,8 @@ const english = new Map(Object.entries({
   "페르소나": "Persona",
   "Mac 작업 폴더": "Mac working folder",
   "Bot 삭제": "Delete bot",
-  "취소": "Cancel",
+  "취소": "Cancel", "선택":"Select", "표시된 항목 선택":"Select shown",
+  "선택 해제":"Clear selection", "선택 삭제":"Delete selected", "삭제 중…":"Deleting…",
   "저장": "Save",
   "새 작업 창": "New workspace",
   "작업 이름": "Workspace name",
@@ -98,7 +102,15 @@ const english = new Map(Object.entries({
   "검색어 확장 깊이": "Keyword expansion depth",
   "첫 기억 검색에서 근거가 부족할 때, 비슷한 표현으로 다시 찾을 수 있는 횟수입니다.": "How many times Doom may retry a memory search with a related expression.",
   "둠 본체 모델": "Doom model",
-  "봇 모델": "Bot model",
+  "모델 관리":"Model library", "대화 모델 (LLM)":"Language models (LLM)", "작업용 AI 모델":"AI tools",
+  "모델 등록 및 편집":"Add or edit a model", "모델 이름":"Model name", "종류":"Category",
+  "이미지":"Image", "영상":"Video", "음성":"Audio", "분석":"Analysis", "기타":"Other",
+  "사용법 또는 실행 경로":"Usage or executable path", "전용 서비스가 직접 응답":"Reply directly through a dedicated service",
+  "전용 서비스 LLM 이름":"Dedicated service LLM name",
+  "봇 모델 서비스의 Unix 소켓 경로":"Service Unix socket path",
+  "봇에 전달할 실행 방법을 입력하세요. 등록만으로 모델이 설치되지는 않습니다.":"Enter usage instructions for the bot. Registration does not install a model.",
+  "편집":"Edit", "삭제":"Delete", "삭제할까요?":"Delete?", "등록된 모델이 없습니다.":"No models registered.",
+  "설정에서 작업용 모델을 등록하세요.":"Add AI tools in Settings.",
   "자동 선택": "Automatic",
   "저장했습니다.": "Saved.",
   "Codex 모델 목록을 불러오지 못했습니다.": "Could not load the Codex model catalog.",
@@ -136,6 +148,9 @@ const english = new Map(Object.entries({
   "Codex가 오류로 종료되었습니다. 로그인과 작업 폴더를 확인하세요": "Codex exited with an error. Check your login and working folder.",
   "Codex 완료 이벤트를 받지 못했습니다": "No completion event received from Codex",
   "응답 크기 제한을 초과했습니다": "Response size limit exceeded",
+  "영상 재생": "Play video",
+  "영상 불러오는 중…": "Loading video…",
+  "재생할 수 없는 영상입니다. 원본을 다운로드하세요.": "Unable to play this video. Download the original file.",
   "새 출력 없음": "No new output",
   "작업 중단": "Stop task",
   "작업이 이미 끝났습니다": "This task has already finished",
@@ -346,6 +361,7 @@ function lock() {
   window.closeMacScreen?.();
   byId("screen-toggle").hidden = true;
   closeHeaderMenu();
+  clearVault();
   state.token = "";
   doomPhotoRequest = undefined;
   disableDoomPhotoControls(false);
@@ -415,7 +431,7 @@ async function loadBots(preferred = state.bot?.id) {
   await selectBot(bot);
 }
 
-const mainViews = ["doom", "bots", "tower", "settings"];
+const mainViews = ["doom", "bots", "tower", "vault", "settings"];
 function addressView() {
   const view = location.hash.slice(1);
   return mainViews.includes(view) ? view : "doom";
@@ -427,6 +443,7 @@ window.addEventListener("hashchange", () => {
 
 function switchView(view, navigate = true) {
   if (navigate && location.hash !== "#" + view) history.pushState(null, "", "#" + view);
+  if (state.view === "vault") clearVault();
   state.view=view;
   state.generation++;
   for(const name of mainViews){
@@ -435,6 +452,7 @@ function switchView(view, navigate = true) {
   }
   byId("view-"+view).querySelector("h1").focus();
   if(view==="bots") loadBots().catch(e=>notice(e.message));
+  else if(view==="vault") loadVault();
   else if(view==="settings") loadDoomModel();
   else refresh();
 }
@@ -457,7 +475,9 @@ function paintTower(rows){
     cards.delete(id);
     const [title,status,prompt,output,consoleView]=card.children;
     title.textContent=row.topic===row.bot?row.bot:row.bot+" · "+row.topic;
-    status.textContent="#"+id+" · "+activityLabel(row.activity,row.output);
+    const job = row.parent ? "Doom #" + row.parent + " → #" + id : "#" + id;
+    const progress = row.status === "queued" ? (language === "en" ? "Queued" : "대기 중") : activityLabel(row.activity,row.output);
+    status.textContent = job + " · " + progress;
     prompt.textContent=row.prompt;
     output.hidden=!row.output;
     consoleView.firstChild.textContent=row.pid?"CLI · PID "+row.pid:"CLI";
@@ -670,7 +690,9 @@ function createPane(item) {
     const notificationDraft = element("div", "", "notification-draft");
     notificationDraft.id = "doom-notification";
     notificationDraft.hidden = true;
-    form.replaceChildren(feedback,attached,notificationDraft,picker,controls);
+    const alerts = element("div", "", "reply-alerts");
+    alerts.setAttribute("aria-live", "polite");
+    form.replaceChildren(alerts,feedback,attached,notificationDraft,picker,controls);
   }
   const separator = button("", () => {});
   separator.className = "separator";
@@ -715,7 +737,7 @@ function createPane(item) {
       if (session !== state.token) return;
       window.clearNotificationAttachment?.(notificationId);
       if(typeof result.answer==="string"){
-        pane.transientTurns.push({bot:result.bot,after:pane.lastTurn,question:prompt,
+        pane.transientTurns.push({started_at:new Date().toISOString().slice(0,19).replace("T"," "), localKey:pane.transientTurns.length,bot:result.bot,after:pane.lastTurn,question:prompt,
           prompt:[prompt,...files.map(file=>file.name)].filter(Boolean).join("\n"),output:result.answer});
         if(target) target.value=String(result.bot);
         pane.signature=null;
@@ -830,7 +852,7 @@ function inlineViewer(html) {
   return wrapper;
 }
 
-function renderMarkdown(source, turnId, selections, viewers = []) {
+function renderMarkdown(source, turnId, selections, viewers = [], resolveImage) {
   let viewerIndex = 0;
   const root = element("div", "", "message markdown");
   function tableCells(line) {
@@ -849,12 +871,17 @@ function renderMarkdown(source, turnId, selections, viewers = []) {
     return cells;
   }
   function inline(parent, text) {
-    const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g;
+    const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|!?\[[^\]]*\]\([^)]+\))/g;
     let last = 0, match;
     while ((match = pattern.exec(text))) {
       parent.append(document.createTextNode(text.slice(last, match.index)));
       const part = match[0];
-      if (part[0] === "`") parent.append(element("code", part.slice(1,-1)));
+      if (part.startsWith("![")) {
+        const cut = part.indexOf("](");
+        const label = part.slice(2, cut);
+        const path = part.slice(cut + 2, -1);
+        parent.append(resolveImage?.(path, label) || document.createTextNode(part));
+      } else if (part[0] === "`") parent.append(element("code", part.slice(1,-1)));
       else if (part.startsWith("**")) parent.append(element("strong", part.slice(2,-2)));
       else if (part[0] === "*") parent.append(element("em", part.slice(1,-1)));
       else {
@@ -930,14 +957,96 @@ function renderMarkdown(source, turnId, selections, viewers = []) {
   return root;
 }
 
+function botReports(turn, key) {
+  const panel = element("details", "", "bot-reports");
+  panel.dataset.reportKey = key;
+  const local = turn.localKey !== undefined;
+  const count = local ? 1 : turn.report_count;
+  const label = language === "en" ? "Original bot replies" : "봇 원문";
+  const name = local && state.bots.find(bot => bot.id === turn.bot)?.name;
+  const summary = element("summary", name ? name + " · " + label : label + " (" + count + ")");
+  const content = element("div");
+  panel.append(summary, content);
+  let loaded = false;
+  panel.addEventListener("toggle", async () => {
+    if (!panel.open || loaded) return;
+    loaded = true;
+    content.textContent = language === "en" ? "Loading…" : "불러오는 중…";
+    try {
+      const reports = local ? [{output:turn.output}] : await api("/doom/turns/" + turn.id + "/reports");
+      content.replaceChildren();
+      if (!reports.length) content.textContent = language === "en" ? "No replies available." : "저장된 원문이 없어.";
+      for (const report of reports) {
+        const section = element("section");
+        if (!local) section.append(element("strong", report.name + " · #" + report.id));
+        if (report.output) section.append(element("div", report.output));
+        if (report.error) section.append(element("div", report.error, "error"));
+        if (!report.output && !report.error) section.append(element("div", t(report.status)));
+        content.append(section);
+      }
+    } catch (error) {
+      loaded = false;
+      content.textContent = error.message;
+    }
+  });
+  return panel;
+}
+
+function showReplyAlerts(pane) {
+  const bar = pane.root.querySelector(".reply-alerts");
+  if (!bar) return;
+  const count = pane.unreadReplies?.size || 0;
+  const label = count
+    ? (language === "en" ? "New replies" : "새 답변") + " (" + count + ") ↓"
+    : (language === "en" ? "Latest ↓" : "최신 대화 ↓");
+  if (!count && !pane.backToLatest) {
+    bar.replaceChildren();
+    return;
+  }
+  if (bar.textContent === label) return;
+  const latest = button(label, () => {
+    const first = pane.unreadReplies.values().next().value;
+    const target = first && pane.messages.querySelector('[data-answer="' + first + '"]');
+    pane.unreadReplies.clear();
+    pane.backToLatest = Boolean(target);
+    showReplyAlerts(pane);
+    if (target) target.scrollIntoView({block:"start"});
+    else pane.messages.scrollTop = pane.messages.scrollHeight;
+  });
+  latest.className = "reply-jump";
+  bar.replaceChildren(latest);
+}
+
 function paintTurns(pane, turns) {
+  const previous = pane.savedTurns;
   pane.savedTurns=turns;
   pane.lastTurn=turns.at(-1)?.id || 0;
   turns=[...turns,...pane.transientTurns].sort((a,b)=>(a.id ?? a.after)-(b.id ?? b.after));
   const signature = JSON.stringify(turns);
   if (signature === pane.signature) return false;
-  const follow = pane.signature === null || pane.messages.scrollHeight - pane.messages.scrollTop - pane.messages.clientHeight < 80;
+  const follow = !previous || pane.messages.scrollHeight - pane.messages.scrollTop - pane.messages.clientHeight < 80;
+  const doom = pane.workspace === -1;
+  const events = [];
+  if (doom) {
+    pane.unreadReplies ??= new Set();
+    if (follow) pane.unreadReplies.clear();
+    if (!pane.trackScroll) {
+      pane.trackScroll = () => {
+        const box = pane.messages;
+        if (box.scrollHeight - box.scrollTop - box.clientHeight < 10) {
+          pane.unreadReplies.clear();
+          pane.backToLatest = false;
+          showReplyAlerts(pane);
+        }
+      };
+      pane.messages.addEventListener("scroll", pane.trackScroll);
+    }
+  }
   const scroll = pane.messages.scrollTop;
+  const top = pane.messages.getBoundingClientRect().top;
+  const anchor = !follow && Array.from(pane.messages.children).find(node => node.getBoundingClientRect().bottom > top);
+  const anchorKey = anchor?.dataset?.answer || anchor?.dataset?.question;
+  const anchorOffset = anchorKey && anchor.getBoundingClientRect().top;
   pane.signature = signature;
   const prior = pane.running;
   const current=turns.find(turn=>turn.status==="running");
@@ -945,26 +1054,77 @@ function paintTurns(pane, turns) {
   updatePaneStatus(pane);
   const fragment = document.createDocumentFragment();
   if (!turns.length) fragment.append(element("p", t("보낸 메시지가 여기에 표시됩니다.")));
-  const previousImages = new Map(Array.from(pane.messages.querySelectorAll("[data-generated-image]"),
-    node => [node.lang + node.dataset.generatedImage, node]));
+  const previousReports = new Map(Array.from(pane.messages.querySelectorAll("[data-report-key]"),
+    node => [node.dataset.reportKey, node]));
+  const previousVideos = new Map(Array.from(pane.messages.querySelectorAll("[data-chat-video]"),
+    node => [node.dataset.chatVideo, node]));
+  function fileWithPlayer(file, download) {
+    const type = attachmentVideoType(file);
+    if (!type) return download;
+    const player = previousVideos.get(String(file.id)) || chatVideo(file, type);
+    player.localize();
+    const wrapper = element("div", "", "video-attachment");
+    wrapper.append(player, download);
+    return wrapper;
+  }
+  const previousImages = new Map(Array.from(pane.messages.querySelectorAll("[data-chat-image]"),
+    node => [node.dataset.chatImage, node]));
   const selections = new Map(Array.from(pane.messages.querySelectorAll("[data-visual-key]"),
     card => [card.dataset.visualKey, card.querySelector("select").value]));
   for (const turn of turns) {
+    function imageFor(kind, file, label, original, preview, download) {
+      const key = JSON.stringify([language, turn.id, kind, file.id, label]);
+      return previousImages.get(key) || chatImage(key, label, original, preview, download);
+    }
     const user=element("div", turn.prompt, "message user");
-    for(const file of turn.attachments||[])user.append(button(file.name,()=>downloadFile(file)));
-    fragment.append(addCopyButton(user, turn.prompt, "질문 복사"));
-    if(pane.feedback && turn.status==="running") fragment.append(element("small","#"+turn.id+" · "+activityLabel(turn.activity,turn.output),"state"));
+    for (const file of turn.attachments || []) {
+      const download = button(file.name, () => downloadFile(file));
+      const path = attachmentImagePath(file);
+      user.append(path ? imageFor("upload", file, file.name, path, path, download) : fileWithPlayer(file, download));
+    }
+    const question = addCopyButton(user, turn.prompt, "질문 복사");
+    if (turn.id) question.dataset.question = turn.id;
+    const questionGroup = document.createDocumentFragment();
+    questionGroup.append(question);
+    if(pane.feedback && turn.status==="running") questionGroup.append(element("small","#"+turn.id+" · "+activityLabel(turn.activity,turn.output),"state"));
     if(turn.stalled){
       const warning=element("div",quietLabel(turn.idle_ms),"message error stalled");
       warning.setAttribute("role","status");
       warning.append(" ",button(t("작업 중단"),event=>stopTurn(pane.workspace,turn.id,event.currentTarget)));
-      fragment.append(warning);
+      questionGroup.append(warning);
     }
-    if(turn.status==="queued")fragment.append(element("small",language==="en"?"Waiting for an earlier task":"앞선 작업이 끝나기를 기다리는 중","state"));
-    if (turn.output || turn.images?.length) {
-      const message = renderMarkdown(turn.output || "", turn.id, selections, turn.viewers);
+    if(turn.status==="queued")questionGroup.append(element("small",language==="en"?"Waiting for an earlier task":"앞선 작업이 끝나기를 기다리는 중","state"));
+    const answerGroup = document.createDocumentFragment();
+    if (turn.localKey === undefined && (turn.output || turn.images?.length || turn.reply_files?.length)) {
+      const replyFiles = turn.reply_files || [];
+      const placed = new Set();
+      function renderReplyFile(file, label = file.name) {
+        const action = language === "en" ? "Download" : "다운로드";
+        const size = file.size >= 1048576 ? (file.size/1048576).toFixed(1)+" MB" : Math.ceil(file.size/1024)+" KB";
+        const download = button(action + " · " + file.name + " (" + size + ")", () => downloadFile(file));
+        download.className = "reply-download";
+        const path = attachmentImagePath(file);
+        return path ? imageFor("reply", file, label, path, path, download) : fileWithPlayer(file, download);
+      }
+      function resolveImage(path, label) {
+        if (!path.startsWith("/") || path.startsWith("//")) return null;
+        const name = path.split("/").pop();
+        const file = replyFiles.find(item => item.name === name && !placed.has(item.id) && attachmentImagePath(item));
+        if (!file) return null;
+        placed.add(file.id);
+        return renderReplyFile(file, label || file.name);
+      }
+      const message = renderMarkdown(turn.output || "", turn.id, selections, turn.viewers, resolveImage);
       for (const file of turn.images || []) {
-        message.append(previousImages.get(language + file.id) || generatedImage(file));
+        const label = language === "en" ? "Generated image" : "생성한 이미지";
+        const path = "/api/generated-images/" + file.id;
+        const name = "doom-" + file.id + "." + file.mime.split("/")[1];
+        const download = button(language === "en" ? "Download original" : "원본 다운로드",
+          () => downloadFile({name}, path));
+        message.append(imageFor("generated", file, label, path, path + "/preview", download));
+      }
+      for (const file of replyFiles) {
+        if (!placed.has(file.id)) message.append(renderReplyFile(file));
       }
       const reply = addCopyButton(message, turn.output, "답변 복사");
       if (pane.workspace === -1) {
@@ -975,22 +1135,93 @@ function paintTurns(pane, turns) {
         const row = element("div", "", "doom-reply");
         const author = element("div", "", "reply-author");
         author.append(avatar, element("strong", "Doom"));
+        row.dataset.answer = turn.id;
         row.append(author, reply);
-        fragment.append(row);
+        answerGroup.append(row);
       } else {
-        fragment.append(reply);
+        answerGroup.append(reply);
       }
     }
-    if (turn.error) fragment.append(element("div", t(turn.error), "message error"));
+    if (turn.error) {
+      const error = element("div", t(turn.error), "message error");
+      error.dataset.answer = turn.id;
+      answerGroup.append(error);
+    }
+    if (pane.workspace === -1 && (turn.report_count || turn.localKey !== undefined)) {
+      const key = language + ":" + (turn.id ?? "local-" + turn.localKey);
+      answerGroup.append(previousReports.get(key) || botReports(turn, key));
+    }
+    if (!doom) {
+      fragment.append(questionGroup, answerGroup);
+      continue;
+    }
+    events.push({time:turn.started_at, node:questionGroup, turn});
+    if (answerGroup.childElementCount) {
+      events.push({time:turn.finished_at || turn.started_at, node:answerGroup, turn, answer:true, question});
+    }
+  }
+  if (doom) {
+    // SQLite records seconds. Place questions first when timestamps match.
+    events.sort((a,b) => a.time.localeCompare(b.time) || Number(!!a.answer) - Number(!!b.answer));
+    const completed = new Set((previous || []).filter(turn => turn.finished_at).map(turn => turn.id));
+    let lastQuestion;
+    for (const event of events) {
+      const {turn, node, question} = event;
+      if (!event.answer) {
+        lastQuestion = turn;
+      } else if (turn.finished_at) {
+        if (!follow && !completed.has(turn.id)) pane.unreadReplies.add(turn.id);
+        if (lastQuestion !== turn) {
+          const title = turn.prompt.trim() || turn.attachments?.[0]?.name || "#" + turn.id;
+          const quote = button("↪ " + title, () => {
+            pane.backToLatest = true;
+            showReplyAlerts(pane);
+            question.tabIndex = -1;
+            question.focus({preventScroll:true});
+            question.scrollIntoView({block:"start"});
+          });
+          quote.className = "reply-quote";
+          quote.setAttribute("aria-label", (language === "en" ? "Go to question: " : "원래 질문으로 이동: ") + title);
+          const author = node.querySelector(".reply-author");
+          if (author) author.after(quote);
+          else node.prepend(quote);
+        }
+      }
+      if (event.answer) lastQuestion = null;
+      fragment.append(node);
+    }
+  }
+  for (const turn of turns) {
+    for (const request of turn.questions || []) {
+      const panel = element("div", "", "message");
+      panel.setAttribute("role", "status");
+      const label = language === "en" ? "Doom needs your input" : "둠이 확인할 게 있어";
+      const reply = button(language === "en" ? "Reply" : "답변하기", () => {
+        const input = pane.root.querySelector("textarea");
+        input.value = "/reply " + request.turn + " " + input.value.replace(/^\/reply \d+ /, "");
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
+      panel.append(element("strong", label + " · " + request.name + " #" + request.turn),
+        element("div", request.question), reply);
+      fragment.append(panel);
+    }
   }
   pane.messages.replaceChildren(fragment);
-  pane.messages.scrollTop = follow ? pane.messages.scrollHeight : scroll;
+  if (doom) showReplyAlerts(pane);
+  const replacement = anchorKey && pane.messages.querySelector(
+    (anchor.dataset.answer ? "[data-answer=" : "[data-question=") + '"' + anchorKey + '"]');
+  if (replacement) {
+    pane.messages.scrollTop += replacement.getBoundingClientRect().top - anchorOffset;
+  } else {
+    pane.messages.scrollTop = follow ? pane.messages.scrollHeight : scroll;
+  }
   return prior !== pane.running;
 }
 
 async function refresh() {
   if (state.member) { await refreshMember(); return; }
-  if (state.view==="settings" || !state.token || state.polling || document.hidden) return;
+  if (state.view==="vault" || state.view==="settings" || !state.token || state.polling || document.hidden) return;
   state.polling = true;
   const panes = state.view==="doom" && state.doom ? [[-1,state.doom]] : [...state.panes.entries()].filter(([id]) => id === state.active || !matchMedia("(max-width: 700px)").matches);
   const generation = state.generation;
@@ -1052,9 +1283,85 @@ toneForm.onsubmit = async event => {
     status.textContent = t("말투 저장됨");
   } catch (error) { status.textContent = error.message; }
 };
+const toolForm = byId("tool-form");
+const toolDetails = byId("tool-details");
+const toolStatus = byId("tool-status");
+const toolChoices = byId("tool-choices");
+const kindLabel = kind => Array.from(toolForm.elements.kind.options).find(o => o.value === kind)?.text || kind;
+let library = [];
+function showTools(tools) {
+  library = tools;
+  const list = byId("tool-list");
+  list.replaceChildren();
+  if (!tools.length) list.textContent = t("등록된 모델이 없습니다.");
+  for (const tool of tools) {
+    const row = element("article");
+    const info = element("div");
+    const names = state.bots.filter(bot => tool.bots.includes(bot.id)).map(bot => bot.name);
+    info.append(element("strong", tool.name), element("small", [kindLabel(tool.kind), ...names].join(" · ")));
+    const edit = button(t("편집"), () => {
+      toolForm.dataset.id = tool.id;
+      for (const key of ["name","usage","kind"]) toolForm.elements.namedItem(key).value = tool[key];
+      toolDetails.open = true;
+      toolForm.elements.namedItem("name").focus();
+    });
+    const remove = button(t("삭제"), async () => {
+      if (!confirm(tool.name + " · " + t("삭제할까요?"))) return;
+      try {
+        showTools(await api("/ai-tools/" + tool.id, "DELETE"));
+        if (Number(toolForm.dataset.id) === tool.id) toolForm.reset();
+        toolStatus.textContent = "";
+      } catch (error) { toolStatus.textContent = error.message; }
+    });
+    remove.disabled = tool.bots.length > 0;
+    row.append(info, edit, remove);
+    list.append(row);
+  }
+}
+toolForm.onreset = () => {
+  delete toolForm.dataset.id;
+  toolDetails.open = false;
+};
+toolForm.onsubmit = async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(toolForm));
+  if (toolForm.dataset.id) data.id = Number(toolForm.dataset.id);
+  try {
+    showTools(await api("/ai-tools", "POST", data));
+    toolForm.reset();
+    toolStatus.textContent = t("저장했습니다.");
+  } catch (error) { toolStatus.textContent = error.message; }
+};
+async function loadChoices(bot, load) {
+  toolChoices.replaceChildren();
+  delete toolChoices.dataset.ready;
+  try {
+    const tools = await api("/ai-tools");
+    if (load !== editorLoad) return;
+    if (!tools.length) toolChoices.textContent = t("설정에서 작업용 모델을 등록하세요.");
+    for (const tool of tools) {
+      const label = element("label");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.value = tool.id;
+      checkbox.checked = tool.bots.includes(bot?.id);
+      label.append(checkbox, element("span", kindLabel(tool.kind) + " · " + tool.name));
+      toolChoices.append(label);
+    }
+    toolChoices.dataset.ready = "yes";
+  } catch (error) {
+    if (load === editorLoad) toolChoices.textContent = error.message;
+  }
+}
+
 async function loadDoomModel() {
   loadDoomTone();
   const load = ++settingsLoad;
+  toolStatus.textContent = "";
+  byId("llm-list").replaceChildren();
+  api("/ai-tools").then(tools => {
+    if (load === settingsLoad) showTools(tools);
+  }).catch(error => { if (load === settingsLoad) toolStatus.textContent = error.message; });
   const form = byId("doom-model-form");
   const status = byId("doom-model-status");
   const button = form.querySelector("button");
@@ -1064,6 +1371,12 @@ async function loadDoomModel() {
     const [settings, catalog] = await Promise.all([api("/settings/model"), api("/models")]);
     if (load !== settingsLoad) return;
     form.elements.search_depth.value = String(settings.search_depth);
+    const dedicated = state.bots.filter(bot => bot.local_bot && bot.model);
+    byId("llm-list").replaceChildren(...catalog.options.map(option => {
+      const names = state.bots.filter(bot => bot.model === option.value && !bot.local_bot).map(bot => bot.name);
+      if (settings.model === option.value) names.unshift("Doom");
+      return element("div", [option.label, ...names].join(" · "));
+    }), ...dedicated.map(bot => element("div", [bot.model, bot.name].join(" · "))));
     modelOptions(form.elements.model, catalog.options, settings.model, "Codex 기본 모델");
     button.disabled = form.elements.search_depth.disabled = form.elements.model.disabled = false;
     if (!catalog.codex_available) status.textContent = t("Codex 모델 목록을 불러오지 못했습니다.");
@@ -1089,6 +1402,7 @@ function showModelSocket() {
   const enabled = byId("use-model-service").checked;
   byId("bot-model-field").hidden = byId("bot-model-status").hidden = enabled;
   byId("model-socket-field").hidden = !enabled;
+  byId("service-model-field").hidden = !enabled;
   byId("bot-form").elements.model_socket.required = enabled;
 }
 byId("use-model-service").onchange = showModelSocket;
@@ -1100,7 +1414,9 @@ function openEditor(bot) {
   form.reset();
   form.dataset.id = bot?.id || "";
   const load = ++editorLoad;
-  const current = bot?.model || "";
+  loadChoices(bot, load);
+  const current = bot?.local_bot ? "" : bot?.model || "";
+  form.elements.service_model.value = bot?.local_bot ? bot.model || "" : "";
   const select = form.elements.model;
   modelOptions(select, [], current, "자동 선택");
   byId("bot-model-status").textContent = "";
@@ -1158,7 +1474,10 @@ byId("bot-form").addEventListener("submit", async (event) => {
   const form = event.currentTarget;
   const id = form.dataset.id;
   try {
-    const bot = await api(id ? "/bots/" + id : "/bots", id ? "PUT" : "POST", {...Object.fromEntries(new FormData(form)),writable:form.elements.writable.checked, allow_notifications:form.elements.allow_notifications.checked, model_socket:byId("use-model-service").checked ? form.elements.model_socket.value : ""});
+    const bot = await api(id ? "/bots/" + id : "/bots", id ? "PUT" : "POST", {...Object.fromEntries(new FormData(form)),
+      model:byId("use-model-service").checked ? form.elements.service_model.value : form.elements.model.value,
+      ai_tools:toolChoices.dataset.ready ? Array.from(toolChoices.querySelectorAll("input:checked"), item => Number(item.value)) : undefined,
+      writable:form.elements.writable.checked, allow_notifications:form.elements.allow_notifications.checked, model_socket:byId("use-model-service").checked ? form.elements.model_socket.value : ""});
     byId("editor").close();
     if (bot.token) {
       byId("created-key").value = bot.token;
@@ -1309,6 +1628,8 @@ byId("language").addEventListener("change", (event) => {
   language = event.target.value;
   localStorage.setItem("doom-language", language);
   applyLanguage();
+  if (state.view === "vault") loadVault();
+  if (state.view === "settings") showTools(library);
   if (headerMenuToggle.getAttribute("aria-expanded") === "true") headerMenu.setAttribute("aria-label", t("메뉴"));
   for (const copy of document.querySelectorAll(".copy-message")) {
     copy.textContent = t("복사");
@@ -1338,3 +1659,252 @@ byId("language").addEventListener("change", (event) => {
   }
   renderWorkspaces(state.workspaces.map(item => ({ ...item, running: state.panes.get(item.id)?.running ?? item.running })));
 });
+
+const vaultDetail = byId("vault-detail");
+vaultDetail.onclose = () => { if (!vaultDetail.open) vaultDetail.replaceChildren(); };
+const vaultGrid = byId("vault-grid");
+const vaultStatus = byId("vault-status");
+const vaultSearch = byId("vault-search");
+const vaultKind = byId("vault-kind");
+const vaultMore = byId("vault-more");
+let vaultFiles = null;
+let vaultVersion = 0;
+let vaultLimit = 24;
+
+const vaultSelect = byId("vault-select");
+const vaultAll = byId("vault-all");
+const vaultDelete = byId("vault-delete");
+const vaultError = byId("vault-error");
+const vaultSelected = new Set();
+let vaultSelecting = false;
+let vaultDeleting = false;
+
+function syncVaultSelection() {
+  const tiles = [...vaultGrid.children];
+  const available = tiles.filter(tile => !tile.file.busy);
+  vaultSelect.disabled = vaultDeleting || (!vaultSelecting && !available.length);
+  vaultSelect.textContent = t(vaultSelecting ? "취소" : "선택");
+  vaultAll.hidden = vaultDelete.hidden = !vaultSelecting;
+  vaultAll.disabled = vaultDeleting || !available.length;
+  vaultAll.textContent = t(available.length && available.length === vaultSelected.size ? "선택 해제" : "표시된 항목 선택");
+  vaultDelete.disabled = vaultDeleting || !vaultSelected.size;
+  vaultDelete.textContent = t(vaultDeleting ? "삭제 중…" : "선택 삭제");
+  for (const input of [vaultKind, vaultSearch, vaultMore, byId("vault-refresh")]) input.disabled = vaultDeleting;
+  for (const tile of tiles) {
+    tile.disabled = vaultSelecting && (vaultDeleting || tile.file.busy);
+    if (vaultSelecting) tile.setAttribute("aria-pressed", String(vaultSelected.has(tile.file)));
+    else tile.removeAttribute("aria-pressed");
+    tile.title = vaultSelecting && tile.file.busy ? t("작업 중") : tile.file.name;
+  }
+  if (vaultSelecting) {
+    const count = vaultSelected.size;
+    vaultStatus.textContent = language === "en" ? count + " selected" : count + "개 선택";
+  }
+}
+
+function resetVaultSelection() {
+  vaultSelecting = vaultDeleting = false;
+  vaultSelected.clear();
+  vaultError.textContent = "";
+  syncVaultSelection();
+}
+
+vaultSelect.onclick = () => {
+  if (vaultSelecting) {
+    resetVaultSelection();
+    renderVault(false);
+  } else {
+    vaultSelecting = true;
+    syncVaultSelection();
+  }
+};
+vaultAll.onclick = () => {
+  const available = [...vaultGrid.children].filter(tile => !tile.file.busy);
+  if (vaultSelected.size === available.length) vaultSelected.clear();
+  else for (const tile of available) vaultSelected.add(tile.file);
+  syncVaultSelection();
+};
+vaultDelete.onclick = async () => {
+  if (vaultDeleting || !vaultSelected.size) return;
+  const files = [...vaultSelected];
+  const size = vaultSize(files.reduce((sum,file) => sum + file.size, 0));
+  const warning = language === "en"
+    ? `Permanently delete ${files.length} selected file(s) (${size}) from the library and linked chats? Chat text and external originals will remain.`
+    : `선택한 파일 ${files.length}개(${size})를 보관함과 연결된 대화에서 영구 삭제할까요? 대화 내용과 별도로 저장한 원본은 유지됩니다.`;
+  if (!confirm(warning)) return;
+  const version = vaultVersion;
+  vaultDeleting = true;
+  vaultError.textContent = "";
+  syncVaultSelection();
+  try {
+    await api("/vault/delete", "POST", files.map(({source, turn, id}) => ({source, turn, id})));
+    if (version !== vaultVersion) {
+      if (state.token && state.view === "vault") loadVault();
+      return;
+    }
+    vaultFiles = vaultFiles.filter(file => !vaultSelected.has(file));
+    resetVaultSelection();
+    renderVault(false);
+  } catch (error) {
+    if (version !== vaultVersion) return;
+    vaultDeleting = false;
+    vaultError.textContent = error.message;
+    syncVaultSelection();
+  }
+};
+
+function clearVault() {
+  vaultDetail.close();
+  ++vaultVersion;
+  vaultFiles = null;
+  vaultSearch.value = vaultKind.value = "";
+  vaultGrid.replaceChildren();
+  resetVaultSelection();
+  vaultStatus.textContent = "";
+  vaultMore.hidden = true;
+}
+
+async function loadVault() {
+  vaultDetail.close();
+  vaultSearch.placeholder = language === "en" ? "Search" : "검색";
+  const version = ++vaultVersion;
+  vaultFiles = null;
+  vaultGrid.replaceChildren();
+  resetVaultSelection();
+  vaultMore.hidden = true;
+  vaultStatus.textContent = t("불러오는 중…");
+  try {
+    const files = await api("/vault");
+    if (version !== vaultVersion) return;
+    for (const file of files) {
+      if (file.source === "generated") {
+        file.name = "Doom-" + file.turn + "-" + file.id + "." + file.mime.split("/")[1];
+        file.original = "/api/generated-images/" + file.id;
+        file.preview = file.original + "/preview";
+      } else {
+        file.original = "/api/attachments/" + file.id;
+        file.preview = attachmentImagePath(file);
+      }
+      file.kind = file.preview ? "image" : attachmentVideoType(file) || file.mime.startsWith("video/") ? "video" : "other";
+      file.context = [file.bot, file.workspace, "#" + file.turn, file.parent && "Doom #" + file.parent]
+        .filter(Boolean).filter((v,i,a) => a.indexOf(v) === i).join(" / ");
+    }
+    vaultFiles = files;
+    renderVault();
+  } catch (e) {
+    if (version === vaultVersion) vaultStatus.textContent = e.message;
+  }
+}
+
+function vaultSize(bytes) {
+  return bytes < 1024 ? bytes + " B" : bytes < 1048576 ?
+    Math.ceil(bytes / 1024) + " KiB" : (bytes / 1048576).toFixed(1) + " MiB";
+}
+
+function vaultCard(file) {
+  const tile = button("", () => {
+    if (!vaultSelecting) return openVaultDetail(file);
+    if (vaultSelected.has(file)) vaultSelected.delete(file);
+    else vaultSelected.add(file);
+    syncVaultSelection();
+  });
+  tile.title = file.name;
+  const frame = element("doom-image", "", "vault-tile");
+  const caption = element("span", file.name, "vault-caption");
+  tile.append(frame, caption);
+  if (file.preview) {
+    const image = element("img");
+    image.alt = "";
+    const failed = () => { frame.textContent = t("파일을 읽지 못했습니다."); };
+    image.onerror = failed;
+    frame.append(image);
+    fetchChatMedia(file.preview).then(blob => {
+      if (!frame.isConnected) return;
+      frame.imageUrl = URL.createObjectURL(blob);
+      image.src = frame.imageUrl;
+    }).catch(failed);
+  } else {
+    const video = file.kind === "video";
+    frame.classList.add(video ? "vault-film" : "vault-doc");
+    frame.innerHTML = video
+      ? '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path fill="currentColor" d="M13 10l9 6-9 6z"/></svg>'
+      : '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 2h13l7 7v21H6zM19 2v8h7M11 16h10m-10 5h7"/></svg>';
+    const ext = file.name.match(/\.([a-z0-9]{1,10})$/i)?.[1];
+    frame.append(element("span", ext || t(video ? "영상" : "기타 파일")));
+  }
+  return tile;
+}
+
+function openVaultDetail(file) {
+  const title = element("strong", file.name);
+  title.id = "vault-name";
+  const close = button(t("닫기"), () => vaultDetail.close());
+  const header = element("div", "", "vault-actions");
+  header.append(title, close);
+  const preview = element("div", "", "vault-preview");
+  const type = attachmentVideoType(file);
+  if (file.preview) {
+    preview.append(chatImage(file.source + file.id, file.name, file.original, file.preview, document.createDocumentFragment()));
+  } else if (type) {
+    preview.append(chatVideo(file, type));
+  } else {
+    preview.textContent = file.name.match(/\.([a-z0-9]{1,10})$/i)?.[1].toUpperCase() || file.mime;
+  }
+  const actions = element("div", "", "vault-actions");
+  const remove = button(t(file.busy ? "작업 중" : "삭제"), async () => {
+    const warning = language === "en" ?
+      "Permanently delete this file from the library and linked chats? Chat text and external originals will remain." :
+      "보관함과 연결된 대화에서 이 파일을 영구 삭제할까요? 대화 내용과 별도로 저장한 원본은 유지됩니다.";
+    if (!confirm([file.name, file.context, warning].join("\n"))) return;
+    remove.disabled = true;
+    const version = vaultVersion;
+    try {
+      await api("/vault/" + file.source + "/" + file.turn + "/" + file.id, "DELETE");
+      if (version !== vaultVersion) {
+        if (state.token && state.view === "vault") loadVault();
+        return;
+      }
+      vaultDetail.close();
+      vaultFiles = vaultFiles.filter(item => item !== file);
+      renderVault(false);
+    } catch (error) {
+      if (version === vaultVersion) {
+        remove.disabled = false;
+        vaultDetail.append(element("p", error.message, "danger"));
+      }
+    }
+  });
+  remove.disabled = file.busy;
+  actions.append(button(t("다운로드"), () => downloadFile(file, file.original)), remove);
+  const date = new Date(file.date.replace(" ", "T") + "Z").toLocaleDateString(language);
+  vaultDetail.replaceChildren(header, preview, element("p", file.context),
+    element("small", date + " / " + vaultSize(file.size)), actions);
+  vaultDetail.showModal();
+}
+
+function renderVault(reset = true) {
+  if (!vaultFiles) return;
+  if (reset) vaultLimit = 24;
+  const query = vaultSearch.value.trim().toLowerCase();
+  const matches = vaultFiles.filter(file => (!vaultKind.value || vaultKind.value === file.kind)
+    && (file.name + " " + file.context).toLowerCase().includes(query));
+  vaultStatus.textContent = matches.length ?
+    matches.length + (language === "en" ? (matches.length === 1 ? " file, " : " files, ") : "개, ") + vaultSize(matches.reduce((n,f) => n + f.size, 0))
+    : t("파일이 없습니다.");
+  const visible = matches.slice(0, vaultLimit);
+  for (const card of [...vaultGrid.children]) if (!visible.includes(card.file)) card.remove();
+  for (const file of visible.slice(vaultGrid.childElementCount)) {
+    const card = vaultCard(file);
+    card.file = file;
+    vaultGrid.append(card);
+  }
+  vaultMore.hidden = matches.length <= vaultLimit;
+  syncVaultSelection();
+}
+vaultKind.onchange = vaultSearch.oninput = () => {
+  vaultGrid.replaceChildren();
+  resetVaultSelection();
+  renderVault();
+};
+byId("vault-refresh").onclick = loadVault;
+vaultMore.onclick = () => { vaultLimit += 24; renderVault(false); };
