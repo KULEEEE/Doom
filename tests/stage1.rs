@@ -476,3 +476,29 @@ async fn named_local_question_and_correction_use_registered_socket() {
     service.abort();
     std::fs::remove_file(socket).unwrap();
 }
+
+#[tokio::test]
+async fn bot_llm_and_ai_tools_are_independent_and_atomic() {
+    let data = DataDir::new();
+    let server = Server::start(&data.0).await;
+    let mut ids = vec![];
+    for name in ["video-test", "voice-test"] {
+        let tools: Value = server.request(Method::POST, "/api/ai-tools",
+            Some(json!({"name":name,"kind":"other","usage":"test"})), StatusCode::OK)
+            .await.json().await.unwrap();
+        ids.push(tools.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["id"].clone());
+    }
+    let mut bot = json!({"name":"Studio","folder":data.0,"role":"","persona":"","model":"example","ai_tools":ids});
+    let created: Value = server.request(Method::POST,"/api/bots",Some(bot.clone()),StatusCode::OK)
+        .await.json().await.unwrap();
+    let id = created["id"].as_i64().unwrap();
+    bot["ai_tools"] = json!([ids[0],-1]);
+    bot["model"] = json!("other");
+    server.request(Method::PUT,&format!("/api/bots/{id}"),Some(bot),StatusCode::BAD_REQUEST).await;
+    let db = rusqlite::Connection::open(data.0.join("doom.sqlite3")).unwrap();
+    let saved: (String,i64) = db.query_row(
+        "SELECT model,count(*) FROM bot_models JOIN bot_ai_tools USING(bot) WHERE bot=?",
+        [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(saved, ("example".to_owned(), 2));
+    server.request(Method::DELETE,&format!("/api/ai-tools/{}",ids[0]),None,StatusCode::CONFLICT).await;
+}

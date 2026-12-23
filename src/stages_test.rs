@@ -268,6 +268,11 @@ async fn control_room_and_chat_attachment_lifecycle() {
     let history = turns(State(f.app.clone()), Path(-1)).await.unwrap();
     let attachment = &history.0[0]["attachments"][0];
     assert_eq!(attachment["name"], "test.jpg");
+    assert_eq!(attachment["mime"], "image/jpeg");
+    let preview = media::image(State(f.app.clone()), Path(attachment["id"].as_i64().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(preview.headers()["content-type"], "image/jpeg");
     let response = media::download(
         State(f.app.clone()),
         Path(attachment["id"].as_i64().unwrap()),
@@ -908,4 +913,126 @@ async fn viewer_tool_preserves_document_order_in_history() {
     }
     let history = turns(State(f.app.clone()), Path(-1)).await.unwrap();
     assert_eq!(history.0[0]["viewers"], json!(["<svg></svg>", "<canvas></canvas>"]));
+}
+
+#[tokio::test]
+async fn delegated_reply_file_is_downloadable_once_in_main_chat() {
+    let f = Fixture::new();
+    f.app.db().unwrap().execute_batch(
+        "INSERT INTO bot_permissions VALUES(1,1);
+         INSERT INTO turns(id,workspace_id,prompt,model,status) VALUES
+         (81,-1,'request','test','running'),(82,1,'worker','test','running');
+         INSERT INTO jobs(turn,parent) VALUES(82,81);"
+    ).unwrap();
+    let name = "작업 결과.pdf";
+    let bytes = b"%PDF-1.4 sample";
+    fs::write(f.dir.join(name), bytes).unwrap();
+    let attach = |path| orchestration::attach_file(&f.app,82,1,path);
+    assert!(attach("../outside").is_err());
+    let file = attach(name).unwrap();
+    assert_eq!(attach(name).unwrap(),file);
+    let history = turns(State(f.app.clone()), Path(-1)).await.unwrap();
+    assert_eq!(history.0[0]["reply_files"], json!([]));
+    assert_eq!(history.0[0]["report_count"], 0);
+    assert_eq!(bot_reports(State(f.app.clone()), Path(81)).await.unwrap().0, json!([]));
+    assert!(media::image(State(f.app.clone()), Path(file["id"].as_i64().unwrap())).await.is_err());
+    let response = media::download(State(f.app.clone()),Path(file["id"].as_i64().unwrap())).await.unwrap();
+    let body = axum::body::to_bytes(response.into_body(),1024).await.unwrap();
+    assert_eq!(body.as_ref(),bytes);
+
+    let image = b"\x89PNG\r\n\x1a\n";
+    fs::write(f.dir.join("작업 이미지.png"), image).unwrap();
+    let image_file = attach("작업 이미지.png").unwrap();
+    let response = media::image(State(f.app.clone()), Path(image_file["id"].as_i64().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(response.headers()["content-type"], "image/png");
+    let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(body.as_ref(), image);
+    f.app.db().unwrap().execute("UPDATE turns SET status='completed' WHERE id IN (81,82)", []).unwrap();
+    let history = turns(State(f.app.clone()), Path(-1)).await.unwrap();
+    let reply = &history.0[0];
+    assert_eq!(reply["attachments"],json!([]));
+    let mut listed = file.clone();
+    listed["mime"] = json!("application/octet-stream");
+    assert_eq!(reply["report_count"], 1);
+    f.app.db().unwrap().execute("UPDATE turns SET output='private draft' WHERE id=82", []).unwrap();
+    let reports = bot_reports(State(f.app.clone()), Path(81)).await.unwrap().0;
+    assert_eq!(reports[0]["output"], "private draft");
+    assert_eq!(reports[0]["id"], 82);
+    assert_eq!(bot_reports(State(f.app.clone()), Path(82)).await.unwrap().0, json!([]));
+    let files = reply["reply_files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files.contains(&listed));
+    assert!(files.iter().any(|entry| entry["id"] == image_file["id"]));
+}
+
+#[tokio::test]
+async fn late_doom_reply_survives_history_limit() {
+    let f = Fixture::new();
+    f.app.db().unwrap().execute_batch(
+        "INSERT INTO turns(id,workspace_id,prompt,model,status,started_at,finished_at)
+         VALUES(10,-1,'slow','test','completed','2026-01-01 01:00:00','2026-01-01 03:00:00');
+         WITH RECURSIVE seq(i) AS (VALUES(11) UNION ALL SELECT i+1 FROM seq WHERE i<70)
+         INSERT INTO turns(id,workspace_id,prompt,model,status,started_at,finished_at)
+         SELECT i,-1,'later','test','completed','2026-01-01 02:00:00','2026-01-01 02:01:00' FROM seq;"
+    ).unwrap();
+    let Json(rows) = turns(State(f.app.clone()), Path(-1)).await.unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 50);
+    assert_eq!(rows[0]["id"], 10);
+    assert_eq!(rows[0]["finished_at"], "2026-01-01 03:00:00");
+    assert_eq!(rows[49]["id"], 70);
+    assert_eq!(rows[49]["started_at"], "2026-01-01 02:00:00");
+}
+
+#[tokio::test]
+async fn vault_scopes_deletion_and_preserves_turns() {
+    let f = Fixture::new();
+    f.app.db().unwrap().execute_batch("
+        INSERT INTO attachments VALUES(1,1,'clip.mp4','application/octet-stream',x'1234');
+        INSERT INTO reply_files VALUES(1);
+        INSERT INTO generated_images VALUES(1,1,x'01','image/png',x'42');
+        INSERT INTO generated_image_previews VALUES(1,'image/png',x'42');
+        INSERT INTO turns(id,workspace_id,prompt,model,status) VALUES(2,-1,'test','test','running');
+        INSERT INTO jobs(turn,parent) VALUES(1,2);
+    ").unwrap();
+    let rows = vault::list(State(f.app.clone())).await.unwrap().0;
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["busy"], true);
+    assert_eq!(rows[0]["size"], 2);
+    let remove = |kind: &str, turn| vault::remove(State(f.app.clone()), Path((kind.to_owned(), turn, 1)));
+    assert!(remove("attachment", 1).await.is_err());
+    f.app.db().unwrap().execute("UPDATE turns SET status='completed' WHERE id=2", []).unwrap();
+    assert!(remove("attachment", 2).await.is_err());
+    let _ = remove("attachment", 1).await.unwrap();
+    assert_eq!(vault::list(State(f.app.clone())).await.unwrap().0[0]["source"], "generated");
+    let _ = remove("generated", 1).await.unwrap();
+    let db = f.app.db().unwrap();
+    for (table, expected) in [("turns",2), ("reply_files",0), ("generated_image_previews",0)] {
+        let count: i64 = db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(count, expected);
+    }
+}
+
+#[tokio::test]
+async fn vault_batch_is_atomic_across_file_types() {
+    let f = Fixture::new();
+    f.app.db().unwrap().execute_batch("
+        INSERT INTO attachments VALUES(1,1,'clip.mp4','video/mp4',x'01');
+        INSERT INTO attachments VALUES(2,1,'keep.pdf','application/pdf',x'02');
+        INSERT INTO turns(id,workspace_id,prompt,model,status) VALUES(2,-1,'test','test','running');
+        INSERT INTO generated_images VALUES(1,2,x'01','image/png',x'42');
+    ").unwrap();
+    let batch = |files| vault::remove_many(State(f.app.clone()), Json(serde_json::from_value(files).unwrap()));
+    let clip = json!({"source":"attachment","turn":1,"id":1});
+    let image = json!({"source":"generated","turn":2,"id":1});
+    assert!(batch(json!([])).await.is_err());
+    assert!(batch(json!([clip,clip])).await.is_err());
+    assert!(batch(json!([clip,image])).await.is_err());
+    assert_eq!(vault::list(State(f.app.clone())).await.unwrap().0.as_array().unwrap().len(), 3);
+    f.app.db().unwrap().execute("UPDATE turns SET status='completed' WHERE id=2", []).unwrap();
+    assert_eq!(batch(json!([clip,image])).await.unwrap().0["deleted"], 2);
+    let rows = vault::list(State(f.app.clone())).await.unwrap().0;
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["name"], "keep.pdf");
 }

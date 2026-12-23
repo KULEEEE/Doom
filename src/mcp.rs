@@ -11,7 +11,7 @@ fn catalog(mac_enabled: bool, notification_only: bool, registration: bool) -> Ve
         &'static [(&'static str, &'static str, bool)],
     );
     let specs:&[ToolSpec]=&[
-        ("register_bot","Register a bot in the administrator's Doom chat. Ask separately about notifications and using the bot's own model. For the latter supply its absolute model_socket path, or an empty string for Doom's model. Returns the bot ID.",&[("name","string",true),("role","string",true),("persona","string",true),("folder","string",true),("writable","boolean",true),("allow_notifications","boolean",true),("model_socket","string",true)]),
+        ("register_bot","Register a bot in the administrator's Doom chat. Call list_models and ask about LLM (model) and optional AI tools (ai_tools IDs). Ask separately about notifications and using the bot's own model. For the latter supply its absolute model_socket path, or an empty string for Doom's model. Returns the bot ID.",&[("name","string",true),("role","string",true),("persona","string",true),("folder","string",true),("writable","boolean",true),("allow_notifications","boolean",true),("model_socket","string",true),("model","string",false),("ai_tools","array",false)]),
         ("list_agents","List bots, workspaces and latest task IDs",&[]),
         ("list_models","List selectable Codex models with descriptions, capabilities and any available cost metadata. Use the model field as the exact delegation ID.",&[]),
         ("assign_task","Delegate work in a bot folder. Reuse a stable topic. Declare relative files to reserve. Optionally select a model from list_models.",&[("bot","integer",true),("topic","string",true),("task","string",true),("files","array",true),("model","string",false)]),
@@ -19,7 +19,11 @@ fn catalog(mac_enabled: bool, notification_only: bool, registration: bool) -> Ve
         ("create_viewer","Store a self-contained interactive HTML document for this reply. Insert one standalone [[viewer]] line per call, in call order.",&[("html","string",true)]),
         ("resend_images","Attach the generated images from an earlier Doom reply to the current reply.",&[("turn","integer",true)]),
         ("read_output","Read a task result by turn ID",&[("turn","integer",true)]),
+        ("active_tasks","List all active delegated turns, their latest progress and questions",&[]),
+        ("direct_task","Queue a user instruction or answer for one active worker at its next checkpoint",&[("turn","integer",true),("message","string",true)]),
+        ("task_checkpoint","Check for new user instructions for your own current task",&[]),
         ("stop_agent","Stop a delegated running task",&[("turn","integer",true)]),
+        ("attach_file","Attach a finished file to this reply. Path relative to your bot folder or Doom artifacts directory. Maximum 128 MiB.",&[("path","string",true)]),
         ("publish_notification","Publish one notification to the administrator from the current authorized bot when explicitly requested. Reuse the same key for retries of the same event. Returns the stored inbox ID and title.",&[("key","string",true),("title","string",true),("body","string",true),("url","string",false)]),
         ("say","Display an intermediate message to the user",&[("message","string",true)]),
         ("memory_put","Save a memory and its conditions. Kinds: rule, preference, schedule, procedure, open, closed, report, log. Source is an original turn ID.",&[("key","string",true),("kind","string",true),("title","string",true),("body","string",true),("tags","string",false),("bot","integer",false),("until","string",false),("source","integer",false),("locked","boolean",false)]),
@@ -37,11 +41,11 @@ fn catalog(mac_enabled: bool, notification_only: bool, registration: bool) -> Ve
         ("mac_click", "Click the primary display at x,y in logical points.", &[("x","integer",true),("y","integer",true)]),
         ("mac_type", "Type plain text into the focused Mac app.", &[("text","string",true)]),
     ];
-    specs.iter().filter(|(name, _, _)| (*name == "publish_notification") == notification_only && (*name != "register_bot" || registration)).chain(mac.iter().filter(|_| mac_enabled && !notification_only)).map(|(name,description,fields)|{
+    specs.iter().filter(|(name, _, _)| (*name == "attach_file" || matches!(*name, "publish_notification" | "task_checkpoint") == notification_only) && (*name != "register_bot" || registration)).chain(mac.iter().filter(|_| mac_enabled && !notification_only)).map(|(name,description,fields)|{
         let mut props=serde_json::Map::new();
         let mut required=Vec::new();
         for &(key,ty,needed) in *fields{
-            props.insert(key.into(),if ty=="array"{json!({"type":"array","items":{"type":"string"}})}else{json!({"type":ty})});
+            props.insert(key.into(),if ty=="array"{json!({"type":"array","items":{"type":if key=="ai_tools" {"integer"} else {"string"}}})}else{json!({"type":ty})});
             if needed{required.push(key)}
         }
         json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}})

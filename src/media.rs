@@ -358,17 +358,43 @@ fn generic_files_preserve_bytes_and_bound_model_input() {
 }
 
 pub async fn download(State(app): State<Shared>, Path(id): Path<i64>) -> Result<Response, Error> {
-    let bytes: Vec<u8> = app
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
+            (axum::http::header::CONTENT_DISPOSITION, "attachment"),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Body::from(attachment_bytes(&app, id)?),
+    )
+        .into_response())
+}
+
+fn attachment_bytes(app: &Shared, id: i64) -> Result<Vec<u8>, Error> {
+    app
         .db()?
         .query_row("SELECT original FROM attachments WHERE id=?", [id], |r| {
             r.get(0)
         })
         .optional()?
-        .ok_or_else(missing)?;
+        .ok_or_else(missing)
+}
+
+pub async fn image(State(app): State<Shared>, Path(id): Path<i64>) -> Result<Response, Error> {
+    let bytes = attachment_bytes(&app, id)?;
+    use ::image::ImageFormat::{Avif, Bmp, Gif, Ico, Jpeg, Png, WebP};
+    // Older bot attachments have generic MIME metadata. Identify raster formats from bytes.
+    let mime = match ::image::guess_format(&bytes) {
+        Ok(format @ (Avif | Bmp | Gif | Ico | Jpeg | Png | WebP)) => format.to_mime_type(),
+        _ if bytes.get(4..8) == Some(b"ftyp") => match bytes.get(8..12) {
+            Some(b"heic" | b"heix" | b"hevc" | b"hevx") => "image/heic",
+            Some(b"mif1" | b"msf1") => "image/heif",
+            _ => return Err(missing()),
+        },
+        _ => return Err(missing()),
+    };
     Ok((
         [
-            (axum::http::header::CONTENT_TYPE, "application/octet-stream"),
-            (axum::http::header::CONTENT_DISPOSITION, "attachment"),
+            (axum::http::header::CONTENT_TYPE, mime),
             (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Body::from(bytes),
@@ -378,7 +404,7 @@ pub async fn download(State(app): State<Shared>, Path(id): Path<i64>) -> Result<
 
 pub async fn running(State(app): State<Shared>) -> Api {
     let db = app.db()?;
-    let mut rows=store::rows(&db,"SELECT json_object('id',t.id,'bot',b.name,'topic',w.title,'prompt',substr(t.prompt,1,500),'output',substr(t.output,-3500),'start',t.started_at,'activity',(SELECT group_concat(tool,', ') FROM turn_activity WHERE turn=t.id),'parent',j.parent,'scheduled',coalesce(j.scheduled,0)) FROM turns t JOIN workspaces w ON w.id=t.workspace_id JOIN bots b ON b.id=w.bot_id LEFT JOIN jobs j ON j.turn=t.id WHERE t.status='running' ORDER BY t.id",[])?;
+    let mut rows=store::rows(&db,"SELECT json_object('id',t.id,'bot',b.name,'topic',w.title,'prompt',substr(t.prompt,1,500),'output',substr(t.output,-3500),'start',t.started_at,'activity',(SELECT group_concat(tool,', ') FROM turn_activity WHERE turn=t.id),'parent',j.parent,'status',t.status,'scheduled',coalesce(j.scheduled,0)) FROM turns t JOIN workspaces w ON w.id=t.workspace_id JOIN bots b ON b.id=w.bot_id LEFT JOIN jobs j ON j.turn=t.id WHERE t.status='running' OR (t.status='queued' AND j.parent IS NOT NULL) ORDER BY t.id",[])?;
     let controls = app.controls.lock().unwrap();
     for row in &mut rows {
         if let Some(control) = row["id"].as_i64().and_then(|id| controls.get(&id)) {

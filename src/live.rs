@@ -134,6 +134,7 @@ pub async fn chat(
     let mut expected_image = false;
     let mut inline_image = false;
     let mut last_item = String::new();
+    let mut final_message = String::new();
     while let Some(line) = lines
         .next_line()
         .await
@@ -223,11 +224,22 @@ pub async fn chat(
                 if let Some(text) = p["delta"].as_str() {
                     if let Some(item) = p["itemId"].as_str() {
                         if !last_item.is_empty() && item != last_item {
-                            append("\n\n")?
+                            if routing_only {
+                                final_message.clear();
+                            } else {
+                                append("\n\n")?;
+                            }
                         }
                         last_item = item.into();
                     }
-                    append(text)?;
+                    if routing_only {
+                        if final_message.len() + text.len() > 256 * 1024 {
+                            return Err("Doom response too long".into());
+                        }
+                        final_message.push_str(text);
+                    } else {
+                        append(text)?;
+                    }
                 }
             }
             (Some("thread/tokenUsage/updated"), _) => {
@@ -242,6 +254,9 @@ pub async fn chat(
                     };
                     if expected_image && !inline_image && files == 0 {
                         return Err("Generated image could not be retrieved".into());
+                    }
+                    if routing_only {
+                        append(&final_message)?;
                     }
                     return Ok(usage);
                 }
