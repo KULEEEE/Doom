@@ -145,6 +145,13 @@ async fn stage1_http_and_restart() {
         StatusCode::UNAUTHORIZED
     );
 
+    let metrics: Value = server
+        .request(Method::GET, "/api/memory-metrics", None, StatusCode::OK)
+        .await.json().await.unwrap();
+    assert_eq!(metrics["samples"], 0);
+    assert_eq!(metrics["usage"]["completed"], 0);
+    assert!(metrics["removed"].is_null());
+
     let mut bot = json!({"name":"검증 Bot","role":"테스트","persona":"","folder":data.0});
     for origin in [None, Some("https://invalid.example")] {
         let mut request = http

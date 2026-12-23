@@ -120,6 +120,26 @@ async function showDatabase(focusSearch){
       databaseView.append(row);
     }
   }else{
+    const summary = element("section",dbLabel("측정 중…","Measuring…"),"memory-metrics");
+    databaseView.append(summary);
+    const active=()=>generation===databaseGeneration && state.token && byId("database-dialog").open;
+    async function measure(){
+      if(!active()) return;
+      if(!summary.childElementCount || (!document.hidden && !summary.querySelector("input:focus,select:focus"))){
+        try {
+          const data=await api("/memory-metrics");
+          if(active()) renderMetrics(summary,data);
+        } catch {
+          if(active()) summary.textContent=dbLabel("측정값을 불러오지 못했습니다.","Metrics unavailable.");
+        }
+      }
+      if(active()) setTimeout(measure,60000);
+    }
+    measure();
+    const trials=data.experiments.filter(x=>x.source!=null);
+    if(trials.length) databaseView.append(element("p",dbLabel("검색 실험 적중률","Retrieval hit rate")+" · "+
+      ["plain","expanded"].map((key,i)=>(i?dbLabel("관계 확장","Expanded"):dbLabel("기본","Plain"))+" "+
+      (100*trials.filter(x=>x[key]).length/trials.length).toFixed(1)+"%").join(" · ")+" (n="+trials.length+")"));
     heading("최근 모델 턴","Recent model turns",data.runs.length);
     dbTable(databaseView,data.runs,[["turn","턴","Turn"],["parent","위임한 턴","Parent"],["topic","주제","Topic"],["status","상태","Status"],["input","입력","Input"],["output","출력","Output"]],row=>displayRecord(detail,row));
     heading("개발 사용량","Development usage",data.metrics.length);
@@ -704,4 +724,52 @@ function renderMemoryGraph(parent, memories, relations, originals = false){
   picker.addEventListener("change", () => select(originals ? Number(picker.value) : picker.value));
   parent.append(controls, drawing, info, sources, relationList);
   select((memories.find(memory => !memory.archived) || memories[0]).key);
+}
+
+function renderMetrics(box,m){
+  const l=dbLabel, fmt=n=>n==null?"—":n.toLocaleString(language);
+  const previous=box.querySelector("select")?.value;
+  const rate=box.querySelector("input")?.value;
+  const u=m.usage;
+  box.replaceChildren(element("h3",l("최근 30일 · 토큰 측정","Last 30 days · Token usage")),
+    button(l("새로고침","Refresh"),()=>reloadDatabase()),
+    element("small",l("탭을 보는 동안 1분마다 갱신","Updates every minute while viewing")),
+    element("p",l("전체 완료 작업 중 측정","Measured completions")+" "+fmt(u.measured)+" / "+fmt(u.completed)),
+    element("p",l("입력","Input")+" "+fmt(u.input)+" · "+l("캐시 입력","Cached input")+" "+fmt(u.cached)+" · "+l("출력","Output")+" "+fmt(u.output)),
+    element("p",l("자동 정리된 원문 (집계 시작 후)","Sources pruned since tracking began")+" "+fmt(m.removed)),
+    element("h3",l("메인 채팅 · 원문 토큰 추정","Main chat · Estimated source tokens")));
+  if(!m.samples){
+    box.append(element("p",l("원문 전달 기록이 있는 답변이 아직 없습니다.","No replies with recorded sources yet.")));
+    return;
+  }
+  box.append(element("p",l("답변","Replies")+" "+fmt(m.samples)+" · "+l("인용 / 전달","Cited / delivered")+" "+
+    fmt(m.cites)+" / "+fmt(m.pairs)+" ("+(100*m.cites/m.pairs).toFixed(1)+"%)"),
+    element("p",l("최근 10개보다 오래된 원문을 받은 답변","Replies with sources older than the last 10 turns")+" "+fmt(m.older)+" · "+l("그중 인용","Citing them")+" "+fmt(m.old_cited)));
+  const max=Math.max(1,m.tokens,...m.baseline);
+  function bar(label,value){
+    const line=element("div",label+" · "+fmt(value));
+    const meter=element("meter");
+    meter.max=max;meter.value=value;meter.setAttribute("aria-label",label);
+    line.append(meter);box.append(line);
+  }
+  bar("Doom",m.tokens);
+  m.windows.forEach((w,i)=>bar(l("최근 ","Last ")+w+l("개"," turns"),m.baseline[i]));
+  const select=element("select");
+  m.windows.forEach(w=>select.add(new Option(l("최근 ","Last ")+w+l("개"," turns"),w)));
+  select.value=previous || "10";
+  const label=element("label",l("비교 기준 ","Compare with "));label.append(select);
+  const price=element("input");price.type="number";price.min="0";price.step="any";price.placeholder=l("선택 사항","Optional");
+  price.value=rate || "";
+  const unit=element("label",l("입력 100만 토큰당 USD ","USD per million input tokens "));unit.append(price);
+  const result=element("strong");result.setAttribute("aria-live","polite");
+  function calculate(){
+    const baseline=m.baseline[select.selectedIndex], delta=baseline-m.tokens;
+    const cost=price.value!==""&&price.validity.valid? " · $"+(Math.abs(delta)*price.valueAsNumber/1e6).toFixed(4):"";
+    result.textContent=(delta<0?l("추가","Extra"):l("절감","Saved"))+" "+fmt(Math.abs(delta))+
+      (baseline?" ("+(100*Math.abs(delta)/baseline).toFixed(1)+"%)":"")+cost;
+  }
+  select.onchange=price.oninput=calculate;calculate();
+  box.append(label,unit,result,element("small",l(
+    "보존된 질문·답변을 답변별 원문당 한 번씩 o200k_base로 계산합니다. 규칙, 도구, 반복 입력과 캐시 할인은 제외합니다. 비용은 입력한 단가 기준의 추정치입니다.",
+    "Counts each retained source once per answer using o200k_base. Excludes rules, tools, repeat inputs and cache discounts. Cost uses your rate.")));
 }

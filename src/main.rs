@@ -18,6 +18,7 @@ mod supervision;
 mod notifications;
 mod orchestration;
 mod store;
+mod memory_metrics;
 
 use axum::{
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -206,6 +207,7 @@ fn router(app: Shared) -> Router {
         .route("/attachments/{id}", get(media::download))
         .route("/attachments/{id}/image", get(media::image))
         .route("/usage", get(usage))
+        .route("/memory-metrics", get(memory_metrics::report))
         .route(
             "/database",
             get(orchestration::database).post(orchestration::manage),

@@ -49,7 +49,21 @@ These papers informed specific choices in Doom’s SQLite implementation. Doom m
 | [Memory OS of AI Agent](https://arxiv.org/abs/2506.06326) | Doom supplies mandatory rules and recent exchanges first. It searches older records on demand. |
 | [HippoRAG](https://arxiv.org/abs/2405.14831) | With relationship expansion enabled, search follows one link from a matching source and lists work resumption links first. |
 | [SYNAPSE](https://arxiv.org/abs/2601.02744v3) | Each question and reply forms one node. Consecutive exchanges in the same workspace are linked. |
-| [Selective Forgetting](https://arxiv.org/abs/2608.28978) | Doom scores each source using recency, citation count, work resumption links and the number of subsequent turns. |
+| [Selective Forgetting](https://arxiv.org/abs/2608.28978) | Doom scores each source using recency, opens and citations, work resumption links and the number of subsequent turns. |
+
+## How much history reaches the model?
+
+In a replay of **144 main-chat replies** from one installation (Dec 17–23, 2026 KST), Doom selected **57.3% fewer source-text tokens** than sending the last ten turns every time. In 55 replies it reached further back than ten turns. **21** cited at least one such source by ID.
+
+| History policy | Relative volume | Source tokens | Doom vs. policy |
+|---|---|---:|---:|
+| Doom | `████` | 185,786 | — |
+| Last 2 | `██` | 88,515 | +109.9% |
+| Last 5 | `█████` | 218,592 | -15.0% |
+| Last 10 | `██████████` | 435,505 | -57.3% |
+| Last 20 | `████████████████████` | 873,849 | -78.7% |
+
+Each row uses the same replies. We counted each retained question and answer once per source per reply with `o200k_base`. The comparison uses the last N eligible completed exchanges. Negative means less text with Doom. This estimates history size only. Tool calls, instructions, repeated inputs and caching affect actual billing. [Replay method](docs/memory-replay.md)
 
 ## Quick start
 

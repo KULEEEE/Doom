@@ -987,3 +987,10 @@ main:has(#screen-panel:not([hidden])) #app:has(#view-doom:not([hidden])) { grid-
   .top { gap:.2rem; padding-inline:.35rem; }
   .top button { padding-inline:.3rem; }
 }
+.memory-metrics {display:grid;gap:.7rem;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.memory-metrics :is(p,h3) {margin:0;line-height:1.5}
+.memory-metrics meter {display:block;width:100%;height:1.1rem;accent-color:var(--accent)}
+.memory-metrics label {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}
+.memory-metrics :is(input,select,button) {min-height:44px;max-width:100%;justify-self:start}
+.memory-metrics strong {color:var(--accent)}
+.memory-metrics small {color:var(--muted);line-height:1.5}

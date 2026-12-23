@@ -858,12 +858,14 @@ fn source_retention_boundaries_recovery_and_restart() {
         INSERT INTO evidence_links VALUES(1,2,'next_turn',2);").unwrap();
     db.execute_batch("CREATE TRIGGER fail_sweep BEFORE DELETE ON evidence BEGIN SELECT raise(ABORT,'test rollback'); END;").unwrap();
     assert!(store::sweep_sources(&db).is_err());
+    let prior_removed=count("SELECT coalesce(sum(removed),0) FROM source_sweeps");
     assert_eq!(count("SELECT count(*) FROM turns WHERE id=1"),1);
     assert_eq!(count("SELECT count(*) FROM evidence_links WHERE src=1"),1);
     assert_eq!(count("SELECT swept FROM source_clock"),1200);
     db.execute_batch("DROP TRIGGER fail_sweep").unwrap();
     store::sweep_sources(&db).unwrap();
     assert_eq!(count("SELECT count(*) FROM turns WHERE id=1"),0);
+    assert!(count("SELECT sum(removed) FROM source_sweeps")>prior_removed);
     assert_eq!(count("SELECT input_tokens FROM model_requests WHERE id=1"),17);
     assert_eq!(count("SELECT count(*) FROM memory WHERE key='k' AND source_id IS NULL"),1);
     assert_eq!(count("SELECT count(*) FROM experiments WHERE source IS NULL"),1);

@@ -207,3 +207,8 @@ CREATE TABLE IF NOT EXISTS task_supervision (
     pending TEXT NOT NULL DEFAULT '',
     history TEXT NOT NULL DEFAULT ''
 );
+
+-- Aggregate only. No deleted source text is retained.
+CREATE TABLE IF NOT EXISTS source_sweeps (
+ recorded TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, removed INTEGER NOT NULL
+);

@@ -306,11 +306,13 @@ pub fn sweep_sources(db: &Connection) -> Result<(), Error> {
     // Defer while tasks can still deliver pending context or refer to a parent.
     let due:bool=tx.query_row("SELECT turns/400>swept/400 AND NOT EXISTS(SELECT 1 FROM turns WHERE status IN ('queued','running')) FROM source_clock",[],|r|r.get(0))?;
     if due {
+        let mut removed = 0;
         for node in source_nodes(&tx)? {
             if node["score"].as_f64().unwrap() >= 0.10 {
                 continue;
             }
             let id = node["id"].as_i64().unwrap();
+            removed += 1;
             for sql in [
                 "DELETE FROM evidence_links WHERE src=?1 OR dst=?1 OR source=?1",
                 "UPDATE memory_links SET source=NULL WHERE source=?",
@@ -324,6 +326,7 @@ pub fn sweep_sources(db: &Connection) -> Result<(), Error> {
                 "DELETE FROM evidence WHERE id=?",
             ] { tx.execute(sql,[id])?; }
         }
+        tx.execute("INSERT INTO source_sweeps(removed) VALUES(?)", [removed])?;
         tx.execute("UPDATE source_clock SET swept=turns/400*400", [])?;
     }
     tx.commit()?;
