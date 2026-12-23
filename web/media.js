@@ -34,13 +34,18 @@ function mediaEvent(node,name,action) {
   });
 }
 
-function jpegFrame(node,width,height) {
+function jpegFrame(node,width,height,limit=1024, skipBlank=false) {
   if (!width || !height) throw new Error(t("이 브라우저에서 첨부를 열 수 없습니다."));
-  const scale=Math.min(1,1024/Math.max(width,height));
+  const scale=Math.min(1,limit/Math.max(width,height));
   const canvas=document.createElement("canvas");
   canvas.width=Math.max(1,Math.round(width*scale));
   canvas.height=Math.max(1,Math.round(height*scale));
-  canvas.getContext("2d").drawImage(node,0,0,canvas.width,canvas.height);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(node,0,0,canvas.width,canvas.height);
+  if (skipBlank) {
+    const pixels = ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    if (!pixels.some((value,i) => i % 4 !== 3 && value > 16)) return null;
+  }
   return canvas.toDataURL("image/jpeg",0.72).split(",")[1];
 }
 
@@ -273,3 +278,85 @@ async function downloadFile(file, path = "/api/attachments/" + file.id) {
     setTimeout(()=>URL.revokeObjectURL(url),60000);
   } catch(e){notice(e.message);}
 }
+
+// Downloads are authenticated whole files. Only decode two visible tiles at once.
+const pendingPosters = new Set();
+let decodingPosters = 0;
+function pumpPosters() {
+  while (decodingPosters < 2 && pendingPosters.size) {
+    const frame = pendingPosters.values().next().value;
+    pendingPosters.delete(frame);
+    decodingPosters++;
+    frame.loadPoster().catch(() => {
+      // Leave the video icon and the full player available for unsupported codecs.
+    }).finally(() => {
+      decodingPosters--;
+      pumpPosters();
+    });
+  }
+}
+const posterObserver = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!target.isConnected || !isIntersecting) pendingPosters.delete(target);
+    else pendingPosters.add(target);
+  }
+  pumpPosters();
+});
+customElements.define("doom-poster", class extends HTMLElement {
+  connectedCallback() {
+    if (this.posterSource && !this.querySelector("img")) posterObserver.observe(this);
+  }
+  disconnectedCallback() {
+    posterObserver.unobserve(this);
+    pendingPosters.delete(this);
+    this.controller?.abort();
+  }
+  async loadPoster() {
+    posterObserver.unobserve(this);
+    const {path,type} = this.posterSource;
+    const controller = this.controller = new AbortController();
+    const blob = await fetchChatMedia(path, controller.signal);
+    if (!this.isConnected || controller.signal.aborted) return;
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(blob.slice(0, blob.size, type));
+    video.muted = video.playsInline = true;
+    video.preload = "auto";
+    const cancel = () => video.dispatchEvent(new Event("error"));
+    controller.signal.addEventListener("abort", cancel);
+    try {
+      // WebKit may return a black frame for detached video elements.
+      video.setAttribute("aria-hidden","true");
+      this.append(video);
+      await mediaEvent(video,"loadeddata",()=>{ video.src=url; video.load(); });
+      let frame;
+      for (const fraction of [0.1, 0.5, 0.75]) {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          // Seeking can finish before WebKit presents the decoded frame.
+          const presented = new Promise(resolve => {
+            const timer = setTimeout(resolve, 350);
+            video.requestVideoFrameCallback?.(() => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+          await mediaEvent(video,"seeked",()=>{ video.currentTime=video.duration * fraction; });
+          await presented;
+        }
+        if (controller.signal.aborted) return;
+        frame = jpegFrame(video,video.videoWidth,video.videoHeight,384,true);
+        if (frame) break;
+      }
+      if (!frame || !this.isConnected || controller.signal.aborted) return;
+      const image = new Image();
+      image.alt = "";
+      image.src = "data:image/jpeg;base64," + frame;
+      this.prepend(image);
+    } finally {
+      controller.signal.removeEventListener("abort",cancel);
+      video.remove();
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+    }
+  }
+});
