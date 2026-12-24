@@ -2,9 +2,9 @@
 
 **English** · [한국어](README.ko.md) · [简体中文](README.zh-CN.md)　|　[Quick start](#quick-start) · [Operator guide](docs/guide.md)
 
-> Give the order once. Should you ever question my judgment, I shall produce the record.
+> I am Doom. Choose the minds you wish to employ. I shall command them.
 
-I am Doom. I command a team of Codex agents on your own machine. **Delegate several tasks in one chat, receive a single report, and trace a decision to the exchange that settled it.**
+**Delegate several tasks in one chat, receive a single report, and trace a decision to the exchange that settled it.** You can assign different language models to Doom and each bot. The current runtime requires the Codex CLI.
 
 ![Doom delegates an invite test and a writing task, shows both bots in the control room, then returns their findings below a newer conversation.](docs/images/doom-en.gif)
 
@@ -95,6 +95,8 @@ cargo run
 ```
 
 **Model choice.** Doom uses the Codex CLI to run agents. You can also offer Claude, Gemini and local LLMs through a gateway or server that supports streaming `POST /responses`. Memory lookup and delegation require tool calling. Set the provider’s `BASE_URL` and `MODELS` before startup, for example `DOOM_LOCAL_BASE_URL` and `DOOM_LOCAL_MODELS`.
+
+**Roadmap** — We plan to run Claude Code and Gemini CLI directly and connect local LLMs without requiring Codex.
 
 Create the first administrator account with a password of at least 12 characters while the server is stopped. Open [Doom on localhost](http://127.0.0.1:4317) and sign in.
 
